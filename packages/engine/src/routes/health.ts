@@ -9,7 +9,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { gte, sql } from "drizzle-orm";
 import type { AppEnv } from "../app.js";
 import { API_VERSION } from "../env.js";
-import { getRedis } from "../lib/redis.js";
+import { getRedis, isRedisConfigured } from "../lib/redis.js";
 import { getWorkerHeartbeat } from "../lib/worker-heartbeat.js";
 
 const componentSchema = z.object({
@@ -208,21 +208,28 @@ export const healthRouter = new OpenAPIHono<AppEnv>().openapi(
   async (c) => {
     const { db, clientJournal } = c.get("container");
 
+    const redisConfigured = isRedisConfigured();
     const [dbCheck, redisCheck, heartbeat, engine, client, activity] =
       await Promise.all([
         checkComponent(async () => {
           await db.execute(sql`SELECT 1`);
         }),
-        checkComponent(async () => {
-          // Actively probe: getRedis() lazily creates + connects the client (with
-          // family:0 for Railway IPv6). The old getRedisIfConnected() only returned
-          // a client if something had ALREADY created one — which nothing does when
-          // PostHog is disabled — so redis always read "down" even though it was
-          // reachable. ioredis buffers the ping until connected (or rejects if the
-          // host is genuinely unreachable → a truthful "down").
-          await getRedis().ping();
-        }),
-        withDeadline(getWorkerHeartbeat(), { alive: false }),
+        redisConfigured
+          ? checkComponent(async () => {
+              // Actively probe: getRedis() lazily creates + connects the client
+              // (with family:0 for Railway IPv6).
+              await getRedis().ping();
+            })
+          : Promise.resolve({ status: "down" as const, latencyMs: 0 }),
+        redisConfigured
+          ? withDeadline(getWorkerHeartbeat(), {
+              alive: false,
+              lastSeenAt: undefined as string | undefined,
+            })
+          : Promise.resolve({
+              alive: false,
+              lastSeenAt: undefined as string | undefined,
+            }),
         withDeadline(getEngineSchemaVersion(db), NULL_SCHEMA),
         withDeadline(
           getClientSchemaVersion(db, clientJournal ?? { entries: [] }),
@@ -233,8 +240,12 @@ export const healthRouter = new OpenAPIHono<AppEnv>().openapi(
 
     // `migration_pending` if EITHER track is behind. The engine track also gates
     // boot (fatal); the client track surfaces here non-fatally (client-owned).
+    // When REDIS_URL is not configured (compact single-node deploy), Redis is
+    // optional and does not degrade overall health.
     const inSync = engine.inSync && client.inSync;
-    const allUp = dbCheck.status === "up" && redisCheck.status === "up";
+    const allUp =
+      dbCheck.status === "up" &&
+      (!redisConfigured || redisCheck.status === "up");
     const status = !inSync
       ? ("migration_pending" as const)
       : allUp

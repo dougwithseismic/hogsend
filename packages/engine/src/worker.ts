@@ -286,3 +286,31 @@ export function createWorker(opts: CreateWorkerOptions): Worker {
 
   return { start, stop };
 }
+
+/**
+ * Compact single-process helper: when `HOGSEND_EMBEDDED_WORKER=true` (or
+ * `force: true`), boots a {@link Worker} in the background alongside the HTTP
+ * API process and returns its handle for graceful shutdown. Returns `null` when
+ * disabled (default) so separate API/worker deployments are unaffected.
+ */
+export function startEmbeddedWorkerIfEnabled(
+  opts: CreateWorkerOptions & { force?: boolean },
+): Worker | null {
+  const enabled =
+    opts.force === true ||
+    opts.container.env.HOGSEND_EMBEDDED_WORKER === "true";
+  if (!enabled) return null;
+
+  const worker = createWorker(opts);
+  opts.container.logger.info(
+    "HOGSEND_EMBEDDED_WORKER=true — starting Hatchet worker inline in API process",
+  );
+  // worker.start() stays pending while the gRPC listener is alive; kick it off
+  // in the background and log any fatal error rather than blocking HTTP listen.
+  void worker.start().catch((err) => {
+    opts.container.logger.error("Embedded worker exited with error", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+  return worker;
+}

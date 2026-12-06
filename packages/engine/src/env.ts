@@ -60,6 +60,11 @@ export const env = createEnv({
     // above. Set "false" to opt out. A string enum (not z.coerce.boolean) so
     // an explicit "false" actually disables it.
     HOGSEND_BOOTSTRAP_API_KEY: z.enum(["true", "false"]).default("true"),
+    // Single-process compact mode: when "true", the API process starts an
+    // embedded Hatchet worker inline so small teams don't have to pay for a
+    // second Node container. Off by default to keep API and worker scaling
+    // independent in multi-replica deployments.
+    HOGSEND_EMBEDDED_WORKER: z.enum(["true", "false"]).default("false"),
     // Extra origins allowed to call the auth endpoints (beyond BETTER_AUTH_URL),
     // comma-separated. Needed when the Studio is served from a different origin
     // than the API — e.g. the `hogsend studio` CLI pointing at a remote instance.
