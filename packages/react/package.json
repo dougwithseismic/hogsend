@@ -66,6 +66,7 @@
     "build": "tsup",
     "check-types": "tsc --noEmit",
     "lint": "biome check .",
+    "test": "vitest run",
     "clean": "rm -rf node_modules dist .turbo"
   },
   "dependencies": {
@@ -82,7 +83,8 @@
     "@types/react-dom": "^19.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tsup": "^8.5.1"
+    "tsup": "^8.5.1",
+    "vitest": "^4.1.7"
   },
   "engines": {
     "node": ">=22"
