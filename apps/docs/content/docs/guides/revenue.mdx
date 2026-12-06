@@ -213,9 +213,8 @@ const client = createHogsendClient({
 Identity resolves without guesswork: a `crm_links` alias map ties the CRM's
 contact/deal IDs to the Hogsend contact (established when the lead is pushed
 or first seen), with email fallback — so an email-less stage webhook still
-lands on the right person. The repo carries reference provider
-implementations for GoHighLevel, Attio, and HubSpot
-(`packages/plugin-ghl`, `plugin-attio`, `plugin-hubspot`).
+lands on the right person. Custom CRMs plug in through the typed `CrmProvider`
+contract from `@hogsend/core`.
 
 ## Per-contact revenue
 

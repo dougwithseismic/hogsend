@@ -93,7 +93,7 @@ export const SERVICE_TIERS: Record<ServiceTierId, ServiceTier> = {
     price: "$0",
     suffix: "forever",
     promise:
-      "The whole engine, source-available under ELv2. Deploy it yourself and write your own journeys. No per-contact billing, no seat count, no send meter.",
+      "The whole engine, open source under MIT. Deploy it yourself and write your own journeys. No per-contact billing, no seat count, no send meter.",
     includes: [
       "Every feature, no paid tier held back",
       "Runs on your infrastructure and your accounts",

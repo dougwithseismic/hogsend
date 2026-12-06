@@ -192,7 +192,7 @@ export function SiteFooter({ className }: { className?: string }) {
               withseismic
             </a>
           </p>
-          <p className="eyebrow text-white/50">Source-available · ELv2</p>
+          <p className="eyebrow text-white/50">Open source · MIT</p>
           <div className="flex items-center gap-5">
             <CookieSettingsLink />
             <Link

@@ -34,7 +34,7 @@ const SECTIONS: TermsSection[] = [
   {
     heading: "The short version",
     paragraphs: [
-      "Hogsend is source-available software you run yourself. It's provided as is, without warranty of any kind. You're responsible for what you send with it, and we're not liable for what happens when you do.",
+      "Hogsend is open-source software you run yourself under the MIT License. It's provided as is, without warranty of any kind. You're responsible for what you send with it, and we're not liable for what happens when you do.",
       "If that's agreeable, carry on. The detail below says the same thing more carefully.",
     ],
   },
@@ -48,7 +48,7 @@ const SECTIONS: TermsSection[] = [
   {
     heading: "The software",
     paragraphs: [
-      "Hogsend is licensed under the Elastic License 2.0. The licence sets out what you may do with the code; these terms don't change it.",
+      "Hogsend is licensed under the MIT License. The licence sets out what you may do with the code; these terms don't change it.",
       "The software is provided as is and as available. No warranty of merchantability, fitness for a particular purpose, or non-infringement. No guarantee it's free of defects, and no promise any defect gets fixed on a schedule — or at all.",
     ],
   },
