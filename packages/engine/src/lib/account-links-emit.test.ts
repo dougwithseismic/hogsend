@@ -446,15 +446,13 @@ test("every account-link emit site also reaches the journey plane", () => {
   // row just erased. They still EMIT, because the customer's mirror must
   // converge.
   //
-  // A COUNT, not a filename, because `lib/contacts.ts` holds a PAIRED site (the
-  // merge fold) alongside its erasure leg — exempting the whole file would
-  // blind the guard to the merge fold losing its journey plane.
-  //
-  // Raising a number here is a real decision. An unpaired emit is invisible in
-  // production; write down why, or call the chokepoints instead.
+  // A COUNT, not a filename — raising a number here is a real decision. An
+  // unpaired emit is invisible in production; write down why, or call the
+  // chokepoints instead.
   const ERASURE_ONLY: Record<string, number> = {
-    // `softDeleteContact` — the deletion leg.
-    "lib/contacts.ts": 1,
+    // `softDeleteContact` — the deletion leg (separated from the paired merge
+    // path in `lib/contacts/resolver.ts`).
+    "lib/contacts/crud.ts": 1,
     // The admin erasure route, which runs its own transaction.
     "routes/admin/contacts.ts": 1,
   };
