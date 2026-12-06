@@ -166,7 +166,7 @@ type ResultSegment = {
 const AGENCY_CLIENT_WORK: ResultSegment = {
   id: "agency_client_work",
   headline: "One instance per client, no per-contact bill",
-  body: "Hogsend is self-hosted under ELv2, so each client runs their own instance with journeys you keep in code. If you'd rather hand off the setup, I run a setup week and a monthly retainer.",
+  body: "Hogsend is self-hosted under MIT, so each client runs their own instance with journeys you keep in code. If you'd rather hand off the setup, I run a setup week and a monthly retainer.",
   ctas: [
     { label: "See pricing", href: "/pricing" },
     { label: "Read the docs", href: "/docs" },
@@ -189,7 +189,7 @@ const POSTHOG_DEEP_NO_LIFECYCLE: ResultSegment = {
 const POSTHOG_ANOTHER_TOOL: ResultSegment = {
   id: "posthog_another_tool",
   headline: "Lifecycle email that lives in your repo, not a dashboard",
-  body: "Your journeys become TypeScript you can read, diff, and review, triggered by PostHog events and sent through Resend. Self-hosted under ELv2, with no per-contact billing.",
+  body: "Your journeys become TypeScript you can read, diff, and review, triggered by PostHog events and sent through Resend. Self-hosted under MIT, with no per-contact billing.",
   ctas: [
     { label: "See the migration guide", href: "/docs/compare/migration" },
     { label: "Watch it run", href: "#live-demo" },

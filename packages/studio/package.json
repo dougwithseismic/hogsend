@@ -3,6 +3,7 @@
   "version": "0.68.0",
   "private": false,
   "type": "module",
+  "license": "MIT",
   "main": "./dist/index.html",
   "files": [
     "dist"
@@ -18,6 +19,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:demo": "VITE_HOGSEND_DEMO=true VITE_HOGSEND_BASE_PATH=/demo/ VITE_HOGSEND_OUT_DIR=../../apps/docs/public/demo vite build",
     "preview": "vite preview",
     "check-types": "tsc --noEmit",
     "test": "vitest run"

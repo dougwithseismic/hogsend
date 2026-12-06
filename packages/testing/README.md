@@ -68,4 +68,4 @@ with a TypeScript loader such as `tsx`.
 
 ## License
 
-[Elastic License 2.0](../../LICENSE)
+[MIT](../../LICENSE)

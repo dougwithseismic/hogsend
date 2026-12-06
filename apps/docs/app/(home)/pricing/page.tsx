@@ -1,4 +1,4 @@
-import { Check, X } from "lucide-react";
+import { Check } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { JSX, ReactNode } from "react";
@@ -19,7 +19,7 @@ import { GITHUB_URL, RAILWAY_DEPLOY_URL } from "@/lib/site";
 export const metadata: Metadata = {
   title: "Pricing: free to self-host, no per-contact billing",
   description:
-    "Hogsend is free to self-host under ELv2 — no per-contact, per-profile, or per-send pricing, and no paid tier holding features back. Rather have it built and run for you? That starts with a $2,000 one-week lifecycle audit.",
+    "Hogsend is free and open source under the MIT License — no per-contact, per-profile, or per-send pricing, and no paid tier holding features back. Rather have it built and run for you? That starts with a $2,000 one-week lifecycle audit.",
   alternates: { canonical: "/pricing" },
   keywords: [
     "hogsend pricing",
@@ -132,7 +132,7 @@ const LICENSE_CAN = [
 const FAQ_ITEMS = [
   {
     q: "Is there a cloud or managed version of Hogsend?",
-    a: "There is no multi-tenant cloud, and there never will be one. Hosting and upkeep are included in the Run retainer if I'm operating your program — otherwise you run it yourself, on your own infrastructure. ELv2 means nobody else can sell you a managed Hogsend either.",
+    a: "There is no multi-tenant cloud today. Hosting and upkeep are included in the Run retainer if I'm operating your program — otherwise you run it yourself, on your own infrastructure, freely under the MIT License.",
   },
   {
     q: "What infrastructure does Hogsend need?",
@@ -144,7 +144,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Can I use Hogsend for client work?",
-    a: "Yes — consultants deploying Hogsend inside each client's own infrastructure and accounts is exactly the intended use. What ELv2 forbids is operating Hogsend as a multi-tenant managed service you sell access to.",
+    a: "Yes — consultants and agencies deploying Hogsend inside each client's own infrastructure and accounts is a primary use case. Under the MIT License there are no commercial restrictions.",
   },
   {
     q: "Can someone set Hogsend up for me?",
@@ -545,7 +545,7 @@ export default function PricingPage(): JSX.Element {
         <SectionHeading
           eyebrow="License"
           title="The license, in plain English"
-          subtitle="Elastic License 2.0 — source-available, free to self-host, one restriction."
+          subtitle="MIT License — permissive open source, free to use, modify, and self-host."
         />
 
         <div className="mt-12 grid gap-6 md:grid-cols-3">
@@ -576,23 +576,23 @@ export default function PricingPage(): JSX.Element {
           <Reveal delay={0.08}>
             <Card className="h-full">
               <h3 className="font-medium font-sans text-white text-xl leading-[1.2] tracking-[-0.02em]">
-                You can&apos;t
+                You keep
               </h3>
               <ul className="mt-4 flex flex-col gap-3">
                 <li className="flex items-start gap-3 text-base text-white/80 leading-6">
-                  <X
+                  <Check
                     aria-hidden="true"
-                    className="mt-1 size-4 shrink-0 text-white/40"
+                    className="mt-1 size-4 shrink-0 text-accent"
                     strokeWidth={2}
                   />
                   <span>
-                    Offer Hogsend itself to third parties as a managed or hosted
-                    service.
+                    The copyright and MIT permission notice in copies or
+                    substantial portions of the software.
                   </span>
                 </li>
               </ul>
               <p className="mt-4 text-base text-white/60 leading-6">
-                That&apos;s the entire restriction.
+                No commercial restrictions.
               </p>
             </Card>
           </Reveal>
@@ -600,14 +600,13 @@ export default function PricingPage(): JSX.Element {
           <Reveal delay={0.16}>
             <Card className="h-full">
               <h3 className="font-medium font-sans text-white text-xl leading-[1.2] tracking-[-0.02em]">
-                Why ELv2
+                Why MIT
               </h3>
               <p className="mt-2.5 text-base text-white/60 leading-6">
-                It keeps the code open to you and closes the one path where a
-                host larger than us resells our work. We call it
-                source-available because that&apos;s what it is — it&apos;s not
-                OSI-approved open source, and we&apos;d rather say so plainly
-                than blur it.
+                MIT is OSI-approved open source with zero legal friction for
+                founders, product engineers, and agencies adopting Hogsend in
+                production. Read it, fork it, ship it commercially — you own
+                your lifecycle stack.
               </p>
               <p className="mt-4 text-base text-white/60 leading-6">
                 Full text:{" "}
@@ -681,7 +680,7 @@ export default function PricingPage(): JSX.Element {
           <Reveal delay={0.18} className="mt-10">
             <CtaTrio centered />
             <Microcopy>
-              Free to self-host (ELv2) · PostHog + your provider · No
+              Free &amp; open source (MIT) · PostHog + your provider · No
               per-contact billing
             </Microcopy>
           </Reveal>
