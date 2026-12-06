@@ -226,14 +226,15 @@ pnpm hogsend dev        # API + worker + Studio at localhost:3002/studio
 
 Upgrade the framework anytime with `pnpm up "@hogsend/*"`.
 
-### Compact vs. Scaled Self-Hosting
+### Low-Cost, Serverless & Scaled Deployment
 
-- **Compact single-process mode:** Set `HOGSEND_EMBEDDED_WORKER=true` to run the HTTP API and Hatchet worker inside one Node process, and omit `REDIS_URL` to use the built-in bounded in-memory cache/throttle fallback — cutting hosting cost significantly for smaller teams.
-- **Scaled deployment:** Run `api` and `worker` independently with PostgreSQL/TimescaleDB, Redis, and Hatchet (self-hosted or Hatchet Cloud).
+- **Vercel ($0/mo) & Cloudflare Workers ($0–$5/mo):** The client/React SDKs (`@hogsend/js`, `@hogsend/react`, `@hogsend/client`) are 100% `fetch`-based for Edge/Workers, and the docs + zero-backend Studio demo (`apps/docs`) deploy directly to **Vercel Hobby ($0/mo)** or **Cloudflare Workers (`@opennextjs/cloudflare`) / Pages**. See the **[Vercel, Cloudflare & Low-Cost Hosting guide](https://hogsend.com/docs/operating/deploy-serverless)**.
+- **Compact single-process engine (1 container, no Redis):** Set `HOGSEND_EMBEDDED_WORKER=true` to run the HTTP API and Hatchet worker inside one Node process, and omit `REDIS_URL` to use the built-in bounded in-memory cache/throttle fallback — ideal for a single ~$5/mo container paired with Hatchet Cloud and Neon/Supabase Postgres.
+- **Scaled deployment:** Split `api` and `worker` independently with PostgreSQL/TimescaleDB, Redis, and Hatchet (self-hosted or Hatchet Cloud).
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/hogsend-posthog-audience-stack?referralCode=dougie)
 
-> Guides: **[Getting Started](https://hogsend.com/docs/getting-started)** | **[Test Mode](https://hogsend.com/docs/operating/test-mode)** | **[Deploy with Docker](https://hogsend.com/docs/operating/deploy-docker)** | **[CLI Reference](https://hogsend.com/docs/cli)**
+> Guides: **[Getting Started](https://hogsend.com/docs/getting-started)** | **[Vercel, Cloudflare & Low-Cost](https://hogsend.com/docs/operating/deploy-serverless)** | **[Deploy with Docker](https://hogsend.com/docs/operating/deploy-docker)** | **[CLI Reference](https://hogsend.com/docs/cli)**
 
 ---
 

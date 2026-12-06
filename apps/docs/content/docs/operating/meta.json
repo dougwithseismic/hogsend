@@ -6,6 +6,7 @@
     "deploy-docker",
     "deploy-railway",
     "deploy-byo",
+    "deploy-serverless",
     "launch-checklist",
     "production-email",
     "upgrading",

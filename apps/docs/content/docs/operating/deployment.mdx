@@ -19,7 +19,7 @@ The three **required** env vars are `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `H
 
 1. **[Get a Hatchet token](/docs/getting-started/hatchet)** — Hogsend's one hard dependency. Get a token from a self-hosted `hatchet-lite`, Hatchet Cloud, or your own engine, and set the three `HATCHET_CLIENT_*` vars.
 2. **A real `BETTER_AUTH_SECRET`** — generate one with `pnpm gen:secret` (`openssl rand -base64 32`). `pnpm bootstrap` does this for you locally; never ship the placeholder.
-3. **Redis** — required in production. Better Auth's `secondaryStorage` (sessions, reset tokens, cross-replica auth rate limiting) gates on a raw `REDIS_URL`; it also backs the PostHog cache.
+3. **Redis (optional for single-instance; required for multi-replica)** — when `REDIS_URL` is set, Better Auth's `secondaryStorage` (sessions, reset tokens, cross-replica auth rate limiting) and the PostHog cache use Redis. Omit `REDIS_URL` on compact single-process deploys to fall back to the built-in bounded in-memory store.
 4. **An email provider** — Hogsend sends email through a swappable provider, Resend by default. Set `RESEND_API_KEY` + `RESEND_FROM_EMAIL` for Resend, or `EMAIL_PROVIDER=postmark` + the `POSTMARK_*` vars for Postmark. `RESEND_API_KEY` is **optional** — a Postmark-only deploy boots without it.
 5. **A first Studio admin** — public sign-up is disabled, so set `STUDIO_ADMIN_EMAIL` (+ optional `STUDIO_ADMIN_PASSWORD`) and the API mints it on boot into an empty user table, or run `hogsend studio admin create` from a shell. See [Authentication](/docs/operating/authentication#studio-admin-login).
 
@@ -28,18 +28,18 @@ The complete, annotated env contract is in [`.env.example`](https://github.com/d
 ## Pick a target
 
 <Cards>
-  <Card title="Hogsend Cloud (we run it)" href="/docs/cloud" />
   <Card title="Docker self-host (default)" href="/docs/operating/deploy-docker" />
+  <Card title="Vercel, Cloudflare & Low-Cost" href="/docs/operating/deploy-serverless" />
   <Card title="Railway (one paved option)" href="/docs/operating/deploy-railway" />
   <Card title="Bring your own orchestrator" href="/docs/operating/deploy-byo" />
 </Cards>
 
 | Target | Best for | Infra |
 |---|---|---|
-| **[Hogsend Cloud](/docs/cloud)** | Not running the infrastructure at all | Provisioned for you on your first `hogsend publish` |
 | **[Docker self-host](/docs/operating/deploy-docker)** — the default | Running Hogsend on your own box or VPS, fully in your control | `docker-compose.prod.yml` brings up Postgres, Redis, hatchet-lite, and the migrate/api/worker services |
-| **[Railway](/docs/operating/deploy-railway)** — one paved option | A managed on-ramp with one-click and GitHub auto-deploy | Railway-managed Postgres + Redis, self-hosted hatchet-lite, two app services |
-| **[Bring your own](/docs/operating/deploy-byo)** | An existing Kubernetes / Nomad / ECS / VM platform | Whatever you already run; you provide Postgres, Redis, and a Hatchet endpoint |
+| **[Vercel, Cloudflare & Low-Cost](/docs/operating/deploy-serverless)** | $0/mo docs/Studio/SDK hosting + single-container compact engine | Vercel Hobby or Cloudflare Workers for web/docs/demo + `HOGSEND_EMBEDDED_WORKER=true` (optional Redis) on one container |
+| **[Railway](/docs/operating/deploy-railway)** — one paved option | A managed on-ramp with one-click, App Sleeping, and GitHub deploys | Railway-managed Postgres + Redis, self-hosted hatchet-lite, app services |
+| **[Bring your own](/docs/operating/deploy-byo)** | An existing Kubernetes / Nomad / ECS / VM platform | Whatever you already run; you provide Postgres, optional Redis, and a Hatchet endpoint |
 
 The three self-host targets below share this page's env contract. Hogsend Cloud does not — you set nothing, and `hogsend env pull` writes the live URL and key into your local `.env` when you want to point at it from your machine.
 
