@@ -44,6 +44,14 @@ const config = {
       ],
       afterFiles: [
         {
+          source: "/demo",
+          destination: "/demo/index.html",
+        },
+        {
+          source: "/demo/:path*",
+          destination: "/demo/index.html",
+        },
+        {
           source: "/relay/static/:path*",
           destination: "https://eu-assets.i.posthog.com/static/:path*",
         },

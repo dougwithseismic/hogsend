@@ -4,6 +4,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/layout/app-shell";
+import { config } from "@/lib/config";
 import { BlueprintDetailView } from "@/views/blueprint-detail-view";
 import { BucketsView } from "@/views/buckets-view";
 import { CampaignDetailView } from "@/views/campaign-detail-view";
@@ -263,8 +264,8 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({
   routeTree,
-  // Studio is mounted under /studio; matches vite `base`.
-  basepath: "/studio",
+  // Studio is mounted under /studio (or /demo in static demo builds); matches vite `base`.
+  basepath: config.basePath,
   defaultPreload: "intent",
 });
 

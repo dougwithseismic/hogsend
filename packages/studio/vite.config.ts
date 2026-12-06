@@ -4,10 +4,12 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 // The Studio is mounted under /studio by the engine (createApp routes seam),
-// so all assets must be served from that base path. When served standalone
-// via the `hogsend studio` CLI it is also rooted at /studio.
+// or under /demo when built as the zero-backend Forgeline interactive demo.
+const base = process.env.VITE_HOGSEND_BASE_PATH || "/studio/";
+const outDir = process.env.VITE_HOGSEND_OUT_DIR || "dist";
+
 export default defineConfig({
-  base: "/studio/",
+  base,
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -18,7 +20,7 @@ export default defineConfig({
     port: 5173,
   },
   build: {
-    outDir: "dist",
+    outDir,
     emptyOutDir: true,
   },
 });

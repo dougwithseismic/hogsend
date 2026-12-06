@@ -1,4 +1,5 @@
 import { config } from "./config";
+import { handleDemoRequest } from "./demo-mock";
 
 export class ApiError extends Error {
   status: number;
@@ -44,6 +45,9 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const { json, query, headers, ...rest } = options;
+  if (config.isDemo) {
+    return handleDemoRequest<T>(rest.method ?? "GET", path, query, json);
+  }
   const init: RequestInit = {
     credentials: "include",
     ...rest,

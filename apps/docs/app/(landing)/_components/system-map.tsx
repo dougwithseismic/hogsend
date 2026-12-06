@@ -1190,18 +1190,16 @@ export function SystemMap({
           {/* The whole card is the click — it opens the LIVE demo Studio,
               UTM-tagged so the arrival lands in our own attribution. */}
           <a
-            href="https://demo.hogsend.com/?utm_source=hogsend.com&utm_medium=landing&utm_campaign=how-it-works&utm_content=steer-station"
-            target="_blank"
-            rel="noopener"
+            href="/demo"
             className="group/studio block overflow-hidden rounded-xl border border-white/[0.09] bg-[#0d0d11] shadow-2xl transition-colors duration-300 hover:border-white/25"
           >
             <div className="flex items-center justify-between border-white/10 border-b px-4 py-2.5">
               <span className="inline-flex items-center gap-2 font-mono text-[11px] text-white/40 uppercase tracking-[0.08em]">
                 <TitleMark />
-                studio — a live instance
+                studio — interactive demo
               </span>
               <span className="font-mono text-[10px] text-white/50 uppercase tracking-[0.08em] transition-colors duration-300 group-hover/studio:text-white">
-                open demo.hogsend.com →
+                open hogsend.com/demo →
               </span>
             </div>
             <div className="grid grid-cols-3 divide-x divide-white/[0.07]">

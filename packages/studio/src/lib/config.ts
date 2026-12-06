@@ -14,6 +14,8 @@ declare global {
   interface Window {
     __HOGSEND_STUDIO__?: {
       baseUrl?: string;
+      demo?: boolean;
+      basePath?: string;
     };
   }
 }
@@ -55,9 +57,28 @@ function resolveIsLocalhost(): boolean {
   );
 }
 
+function resolveIsDemo(): boolean {
+  if (typeof window !== "undefined" && window.__HOGSEND_STUDIO__?.demo) {
+    return true;
+  }
+  return import.meta.env.VITE_HOGSEND_DEMO === "true";
+}
+
+function resolveBasePath(): string {
+  const raw =
+    (typeof window !== "undefined" && window.__HOGSEND_STUDIO__?.basePath) ||
+    import.meta.env.VITE_HOGSEND_BASE_PATH ||
+    "/studio";
+  return raw.replace(/\/+$/, "") || "/studio";
+}
+
 export const config = {
   /** Origin (or origin prefix) of the Hogsend API. "" means same-origin. */
   baseUrl: resolveBaseUrl(),
   /** True on a local dev host — gates dev-only affordances (open in editor). */
   isLocalhost: resolveIsLocalhost(),
+  /** True when built/booted as the zero-backend interactive Forgeline demo. */
+  isDemo: resolveIsDemo(),
+  /** Router mount path (`/studio` in production, `/demo` in static demo builds). */
+  basePath: resolveBasePath(),
 } as const;
