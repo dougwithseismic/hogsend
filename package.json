@@ -8,6 +8,8 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "test": "turbo run test",
+    "simulate": "pnpm --filter @hogsend/cli exec tsx src/bin.ts simulate --cwd ../../apps/api --all-scenarios ../../apps/api/scenarios",
+    "simulate:md": "pnpm --filter @hogsend/cli exec tsx src/bin.ts simulate --cwd ../../apps/api --all-scenarios ../../apps/api/scenarios --format markdown",
     "check-types": "turbo run check-types",
     "bootstrap": "bash scripts/bootstrap.sh",
     "gen:secret": "openssl rand -base64 32",

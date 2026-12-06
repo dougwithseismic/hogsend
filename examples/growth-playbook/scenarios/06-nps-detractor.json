@@ -1,0 +1,14 @@
+{
+  "name": "NPS — detractor clicks score 4 after reminder",
+  "description": "User misses initial NPS email, clicks 1-click score 4 after reminder, and journey emits nps.detractor to trigger founder follow-up.",
+  "journey": "nps-detractor-rescue",
+  "now": "2026-06-01T09:00:00Z",
+  "user": {
+    "id": "usr_nps_06",
+    "email": "jordan@team.dev",
+    "properties": { "plan": "pro" }
+  },
+  "events": [
+    { "after": "18d", "event": "nps.submitted", "properties": { "score": 4 } }
+  ]
+}

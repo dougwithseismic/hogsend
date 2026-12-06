@@ -1,0 +1,23 @@
+{
+  "name": "Trial — power evaluator converts on day 5",
+  "description": "Trial user hits a usage milestone on day 2, gets the milestone email on day 4, and upgrades on day 5 — exiting before trial-expiring or winback emails fire.",
+  "journey": "trial-conversion",
+  "now": "2026-06-01T10:00:00Z",
+  "user": {
+    "id": "usr_trial_03",
+    "email": "alex@startup.io",
+    "properties": { "plan": "trial" }
+  },
+  "events": [
+    {
+      "after": "2d",
+      "event": "usage.milestone_reached",
+      "properties": { "runs": 100 }
+    },
+    {
+      "after": "5d",
+      "event": "subscription.created",
+      "properties": { "plan": "pro", "mrr": 99 }
+    }
+  ]
+}

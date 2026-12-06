@@ -1,0 +1,18 @@
+{
+  "name": "Dunning — payment recovers after reminder",
+  "description": "Payment fails; day-0 and day-1 emails send, then payment.succeeded fires at 36h and exits before the final downgrade warning.",
+  "journey": "churn-prevention",
+  "now": "2026-06-01T08:00:00Z",
+  "user": {
+    "id": "usr_dunning_04",
+    "email": "billing@fintech.co",
+    "properties": { "plan": "pro" }
+  },
+  "events": [
+    {
+      "after": "36h",
+      "event": "payment.succeeded",
+      "properties": { "invoiceId": "in_992" }
+    }
+  ]
+}

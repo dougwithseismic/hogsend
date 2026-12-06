@@ -1,0 +1,12 @@
+{
+  "name": "Dormancy — user unsubscribes mid-journey",
+  "description": "Contact enters went-dormant bucket, receives check-in email, unsubscribes 2 days later, and the guard skips the final nudge.",
+  "journey": "dormancy-winback",
+  "now": "2026-06-01T12:00:00Z",
+  "user": {
+    "id": "usr_dormant_05",
+    "email": "lee@example.org",
+    "properties": { "bucketId": "went-dormant" }
+  },
+  "guard": [{ "after": "2d", "subscribed": false }]
+}
