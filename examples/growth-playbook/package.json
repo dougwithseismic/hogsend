@@ -1,0 +1,24 @@
+{
+  "name": "hogsend-growth-playbook",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Six production growth-engineering journeys you can simulate locally in 10 seconds with zero Docker or API keys.",
+  "scripts": {
+    "simulate": "hogsend simulate --all-scenarios scenarios --no-templates",
+    "simulate:md": "hogsend simulate --all-scenarios scenarios --no-templates --format markdown"
+  },
+  "dependencies": {
+    "@hogsend/core": "^0.68.0",
+    "@hogsend/engine": "^0.68.0"
+  },
+  "devDependencies": {
+    "@hogsend/cli": "^0.68.0",
+    "@hogsend/testing": "^0.68.0",
+    "tsx": "^4.22.3",
+    "typescript": "^5.9.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

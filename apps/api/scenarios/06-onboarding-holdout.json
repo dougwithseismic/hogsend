@@ -1,0 +1,12 @@
+{
+  "name": "Onboarding — deterministic 10% holdout group",
+  "description": "Demonstrates causal lift measurement: this user deterministically hashes into the 10% holdout cohort, so the enrollment guard suppresses sends to measure true incremental lift.",
+  "journey": "activation-welcome",
+  "now": "2026-06-01T14:00:00Z",
+  "user": {
+    "id": "usr_stalled_01",
+    "email": "control-cohort@acme.dev",
+    "properties": { "plan": "free" }
+  },
+  "events": []
+}

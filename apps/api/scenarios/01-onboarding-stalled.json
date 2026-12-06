@@ -1,0 +1,12 @@
+{
+  "name": "Onboarding — stalled user gets activation nudge",
+  "description": "Signs up and never uses the core feature within 48h, receiving the activation nudge before the community invite.",
+  "journey": "activation-welcome",
+  "now": "2026-06-01T14:00:00Z",
+  "user": {
+    "id": "usr_stalled_maya",
+    "email": "maya@acme.dev",
+    "properties": { "plan": "free" }
+  },
+  "events": []
+}

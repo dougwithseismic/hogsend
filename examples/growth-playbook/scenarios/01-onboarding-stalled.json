@@ -1,0 +1,13 @@
+{
+  "name": "Onboarding — user stalls before creating a project",
+  "description": "User signs up in America/New_York and never creates a project. Wait times out at 48h and sends a local-morning nudge at 09:30 ET.",
+  "journey": "behavioral-onboarding",
+  "now": "2026-06-01T14:00:00Z",
+  "timezone": "America/New_York",
+  "user": {
+    "id": "usr_stalled_01",
+    "email": "maya@acme.dev",
+    "properties": { "plan": "free" }
+  },
+  "events": []
+}

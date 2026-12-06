@@ -1,0 +1,12 @@
+{
+  "name": "Expansion — power user receives in-app feed + referral email",
+  "description": "Contact enters power-users bucket, immediately receives an in-app feed milestone card, then a referral invite email 2 days later.",
+  "journey": "expansion-referral",
+  "now": "2026-06-01T15:00:00Z",
+  "user": {
+    "id": "usr_power_07",
+    "email": "taylor@scale.dev",
+    "properties": { "bucketId": "power-users" }
+  },
+  "events": []
+}

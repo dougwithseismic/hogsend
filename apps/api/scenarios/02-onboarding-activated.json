@@ -1,0 +1,18 @@
+{
+  "name": "Onboarding — activated user branches to power guide",
+  "description": "Signs up and fires feature.used 12 hours later, branching to the advanced feature highlight instead of the nudge.",
+  "journey": "activation-welcome",
+  "now": "2026-06-01T14:00:00Z",
+  "user": {
+    "id": "usr_activated_02",
+    "email": "sam@acme.dev",
+    "properties": { "plan": "free" }
+  },
+  "events": [
+    {
+      "after": "12h",
+      "event": "feature.used",
+      "properties": { "feature": "journeys" }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "Trial — milestone user upgrades on day 5",
+  "description": "Hits a usage milestone on day 2, receives the milestone upgrade email on day 3, and converts on day 5 — cancelling all remaining trial-expiring sends.",
+  "journey": "conversion-trial-upgrade",
+  "now": "2026-06-01T10:00:00Z",
+  "user": {
+    "id": "usr_trial_03",
+    "email": "alex@startup.io",
+    "properties": { "plan": "trial" }
+  },
+  "events": [
+    {
+      "after": "2d",
+      "event": "usage.milestone_reached",
+      "properties": { "sends": 100 }
+    },
+    {
+      "after": "5d",
+      "event": "subscription.created",
+      "properties": { "plan": "pro" }
+    }
+  ]
+}

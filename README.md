@@ -4,379 +4,254 @@
 
 # Hogsend
 
-[![CI](https://github.com/dougwithseismic/hogsend/actions/workflows/ci.yml/badge.svg)](https://github.com/dougwithseismic/hogsend/actions/workflows/ci.yml) [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/rv6eZNvYrr)
+[![CI](https://github.com/dougwithseismic/hogsend/actions/workflows/ci.yml/badge.svg)](https://github.com/dougwithseismic/hogsend/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/rv6eZNvYrr)
 
 ## Your customer lifecycle belongs in your repo.
 
-**Hogsend is lifecycle automation in TypeScript for product-led teams.** Written by you—or your coding agent. Reviewed in a PR. Shipped like the rest of your product.
+**Hogsend is a code-first lifecycle automation SDK and engine in TypeScript.** Author onboarding, trial conversion, payment recovery, dormancy win-back, and NPS rescue as typed TypeScript functions — **simulate weeks of behavior on a virtual clock in seconds**, review the timeline in a PR, and execute durably in production.
 
-**Onboarding. Trial conversion. Payment recovery. Retention. Win-back.** Across email, in-app, SMS, Discord, and more.
+No drag-and-drop canvases. No YAML spaghetti. No per-contact pricing tax.
 
-Your product already emits the signals. Hogsend turns them into durable journeys that wait, branch, send, and stop based on what each customer does—or does not do. Journeys and real-time segments are plain TypeScript functions, not YAML configs or drag-and-drop canvases.
+**[Interactive Studio Demo](https://hogsend.com/demo)** | **[Documentation](https://hogsend.com/docs)** | **[Growth Playbook](examples/growth-playbook/README.md)** | **[Architecture](docs/architecture-current.md)** | **[CLI Reference](https://hogsend.com/docs/cli)** | **[Compare](https://hogsend.com/docs/compare)**
 
-Send first-party events directly with `@hogsend/js` or `@hogsend/client`, or bring Stripe, PostHog, Segment, and any webhook source. Fan the results back to analytics, Slack, a CRM, or your warehouse. **PostHog works beautifully with Hogsend, but it is optional.**
+> **Try the interactive Studio now** — [hogsend.com/demo](https://hogsend.com/demo) runs the real `@hogsend/studio` SPA directly in your browser against a seeded dataset ("Forgeline", an AI code-review SaaS) with contacts, sends, visual journey graphs, real-time buckets, and causal holdout lift — no login required.
 
-Built for technical founders and product engineers who want to ship the customer lifecycle as fast as they ship the product.
+---
 
-**[Live demo](https://demo.hogsend.com)** | **[Documentation](https://docs.hogsend.com)** | **[Getting Started](https://docs.hogsend.com/docs/getting-started)** | **[Integrations](https://docs.hogsend.com/docs/integrations)** | **[Recipes](https://docs.hogsend.com/docs/recipes)** | **[CLI Reference](https://docs.hogsend.com/docs/cli)** | **[Compare](https://docs.hogsend.com/docs/compare)**
+## Try It in 15 Seconds (Zero Docker, Zero API Keys)
 
-Everything ships on npm: scaffold an app with `pnpm create hogsend@latest --domain mysite.com`, self-host with Docker, or one-click on Railway.
-
-> **Live demo** — [demo.hogsend.com](https://demo.hogsend.com) is a fully-seeded Studio you can click around; it runs "Forgeline", a fictional credit-based dev-tool SaaS. Use the one-click **Enter the demo** button, or sign in with `demo@hogsend.com` / `forgeline-demo-2026`.
-
-## Quickstart
+Simulate multi-week journeys on a virtual clock right from your terminal — no database, no Hatchet, no Redis, and no email keys required:
 
 ```bash
-pnpm create hogsend@latest my-app --domain mysite.com
-cd my-app && pnpm hogsend dev
+git clone https://github.com/dougwithseismic/hogsend.git
+cd hogsend && pnpm install
+pnpm simulate
 ```
 
-One command boots the lot — infra, migrations, API, worker, and Studio at `localhost:3002/studio`. Sends are test-mode-safe from the first minute: every email redirects to your own inbox until `hogsend domain check` verifies your DNS (records printed for your DNS host, auto-applied on Cloudflare/Vercel when a token is set).
+Output from running five production journeys across weeks of simulated time:
 
-> Full guide: **[Getting Started](https://docs.hogsend.com/docs/getting-started)** | **[hogsend dev](https://docs.hogsend.com/docs/cli/dev)** | **[hogsend domain](https://docs.hogsend.com/docs/cli/domain)** | **[Test mode](https://docs.hogsend.com/docs/operating/test-mode)**
+```text
+conversion-trial-upgrade · Trial — milestone user upgrades on day 5
+1 email over 5 days; exits on subscription.created.
 
-## Hogsend Cloud (early beta)
+  +0m   Enrolled  on trial.started
+  +0m   Sleep     usage-milestone for 3d → resumed at +3d
+  +2d   Event     usage.milestone_reached {"sends":100}
+  +3d   Email     conversion-usage-milestone → alex@startup.io · "You're on a roll — here's what Pro unlocks"
+  +3d   Sleep     trial-midpoint for 4d → interrupted by exit at +5d
+  +5d   Event     subscription.created {"plan":"pro"}
+  +5d   Exited    subscription.created (exitOn)
 
-Prefer not to host it yourself? **Hogsend Cloud** provisions a managed instance for you — API, worker, Postgres, Redis, and durable task execution on shared US infrastructure. You sign up, create an organization, paste your provider keys (Resend, PostHog) in the dashboard, and get a running Hogsend engine with its own URL in a few minutes.
+feedback-nps · NPS — detractor clicks score 4 after reminder
+2 emails over 18 days; completes.
 
-It's in early, invite-only beta and setup is guided personally while the rough edges are still being sanded: **[join the Discord](https://discord.gg/rv6eZNvYrr)** and ask for a Cloud invite.
-
-> **A note from Doug** — I built Hogsend to do more for my clients, faster. I kept rebuilding the same PostHog + Resend lifecycle plumbing for every team, so I built it properly once and opened it up for everyone. If you'd like a hand getting it running — PostHog setup, journeys, templates, deploy — I can have you live in days. It's source-available and yours to run solo; the offer to help is there if you want it.
->
-> → **[About Hogsend & how to get in touch](https://docs.hogsend.com/docs/about)** — _Doug Silkstone_
-
----
-
-## How It Works
-
-Events arrive from your product, Stripe, PostHog, or any webhook. Durable journeys react across your providers, then engagement and lifecycle outcomes flow back onto the same contact and event stream.
-
-<p align="center">
-  <img src="hogsend-lifecycle.png" alt="Example Hogsend and PostHog lifecycle flow" width="100%" />
-</p>
-
-PostHog is a first-class optional integration: use the events and identities you already capture, then send opens, clicks, answers, and lifecycle outcomes back to it. Without PostHog, Hogsend&rsquo;s own SDKs and contact model run the same lifecycle loop.
-
-> Deep dive: **[How It Works](https://docs.hogsend.com/docs/concepts/how-it-works)** | **[Why PostHog?](https://docs.hogsend.com/docs/concepts/why-posthog)** | **[Why Hatchet?](https://docs.hogsend.com/docs/concepts/why-hatchet)** | **[Philosophy](https://docs.hogsend.com/docs/concepts/philosophy)**
-
----
-
-## What You Can Build
-
-- **Welcome sequences** that branch based on whether the user actually used the product
-- **Trial-to-paid conversion** that watches for usage milestones and sends different emails depending on engagement
-- **Payment failure recovery** — escalating reminders that stop the moment the payment goes through
-- **Dormancy reactivation** — detect inactive users, run a win-back series, track if they come back
-- **NPS / feedback collection** timed after key moments
-- **Abandoned checkout recovery** — start a sequence when checkout begins, exit when it completes
-- **Cross-journey orchestration** — one journey enrolls a user in another, chaining sequences without duplicating logic
-- **Real-time segments** — group users the instant their behavior matches (power users, trials expiring, gone dormant), then trigger a journey off the membership change itself
-
-Each is a single TypeScript file using `defineJourney()` — or `defineBucket()` for segments. The repo ships with [10 production-ready journeys](apps/api/src/journeys/) and [3 example buckets](apps/api/src/buckets/) covering common lifecycle stages.
-
-## Buckets — real-time segments
-
-Buckets are the peer of journeys: named, code-defined groups a user **joins** the moment their data matches and **leaves** when it stops. Each join and leave fires an event through the same pipeline, so **a membership change can trigger a journey** — bind one to `bucketEntered("went-dormant")` and it runs the instant someone goes dormant. You write a `defineBucket()` with criteria (the same condition engine, or a fluent builder) — no `run`, just the predicate. Membership recomputes in real time off your own event stream — the sub-hour, code-first complement to PostHog's ~24h batch cohorts — with a reconcile pass for time-based leaves and a `maxDwell` TTL.
-
-```ts
-import { days, defineBucket } from "@hogsend/engine";
-
-export const wentDormant = defineBucket({
-  meta: {
-    id: "went-dormant",
-    name: "Went dormant",
-    enabled: true,
-    timeBased: true,
-    criteria: (b) =>
-      b.all(
-        b.event("app.active").exists(), // was active at some point
-        b.event("app.active").within(days(7)).notExists(), // but not lately
-      ),
-  },
-});
+  +0m   Enrolled        on user.created
+  +0m   Sleep           day-14 for 14d → resumed at +14d
+  +14d  Email           feedback-nps-survey → jordan@team.dev · "Quick question — how are we doing?"
+  +14d  Wait for event  await-score: nps.submitted up to 3d → timed out at +17d
+  +17d  Email           feedback-nps-survey → jordan@team.dev · "We'd still love your feedback (10 seconds)"
+  +17d  Wait for event  await-score-reminder: nps.submitted up to 7d → event arrived at +18d
+  +18d  Event           nps.submitted {"score":4}
+  +18d  Checkpoint      scored-4
+  +18d  Trigger         nps.detractor
+  +18d  Completed
 ```
 
-> Full guide: **[Buckets](https://docs.hogsend.com/docs/guides/buckets)**
+Run `pnpm simulate:md` to emit a Markdown table ready to paste into a pull request comment or CI check.
 
 ---
 
-## Journey Blueprints
+## What a Journey Looks Like
 
-Agents can prototype journeys before they become code. A **Journey Blueprint** is a lifecycle journey authored as a JSON graph, stored in the database (`journey_blueprints`), and run by the engine's generic interpreter — it goes live the moment you enable it, no deploy. Blueprints run through the same enrollment guards, durable execution, and terminal states as code journeys; they provide a fast staging path for an agent or the admin API.
-
-Author them with the [MCP server](https://docs.hogsend.com/docs/integrations/mcp) (`@hogsend/mcp`, the `manage_blueprint` tool) or the `/v1/admin/blueprints` API; Studio observes them and toggles enable/disable (it doesn't author). When one has proven itself, `hogsend blueprints promote` turns it into a real `defineJourney()` file and freezes the blueprint. The committed code becomes the source of truth.
-
-> Full guide: **[Journey Blueprints](https://docs.hogsend.com/docs/guides/journey-blueprints)** | **[MCP server](https://docs.hogsend.com/docs/integrations/mcp)**
-
----
-
-## Sources & destinations
-
-Hogsend sits between whatever emits events and wherever you want them to land. Journeys and buckets are the reactive middle.
-
-**In** — events arrive from:
-
-- **Your own app** via `@hogsend/js`, the `@hogsend/client` SDK, or a raw `POST /v1/events`
-- **Signed presets** for **Stripe**, **Clerk**, **Supabase**, and **Segment** — auto-enabled the moment you set that preset's webhook secret
-- **PostHog** webhooks, when PostHog is part of your stack
-- **Any custom source** you write with `defineWebhookSource()`
-
-**Out** — engagement and lifecycle events fan to:
-
-- **PostHog**, **Segment**, **Slack**, a **CRM**, a **warehouse**, or any signed webhook via `defineDestination()`
-- The outbound catalog is 13 events — `contact.*`, `email.*` (including `email.complained`), `journey.completed`, and `bucket.*`
-
-Web, email, server, and Discord activity for one human resolve to one Hogsend contact. When PostHog is configured, Hogsend also stitches those identities forward onto the same PostHog person.
-
-The public data-plane API (`POST /v1/events`, contacts, lists, transactional email) is the front door for all of it — drive it from the typed `@hogsend/client` SDK or plain HTTP.
-
-> Full guides: **[Integrations](https://docs.hogsend.com/docs/integrations)** | **[Recipes](https://docs.hogsend.com/docs/recipes)**
-
----
-
-## Example Emails
-
-Hogsend dogfoods itself. The example templates in [`apps/api/src/emails/`](apps/api/src/emails/) are real lifecycle emails _about_ Hogsend — built with [React Email](https://react.email) + Tailwind, sent through journeys defined in code. They're yours to edit, rebrand, or delete. Here's the set as it ships:
-
-<table>
-  <tr>
-    <td width="33%" valign="top"><b>Setup guide</b><br/><sub><code>activation-quickstart</code></sub><br/><img src="apps/docs/public/images/emails/activation-quickstart.png" alt="Setup guide email — get your first journey live" width="100%"/></td>
-    <td width="33%" valign="top"><b>No events yet</b><br/><sub><code>activation-nudge</code></sub><br/><img src="apps/docs/public/images/emails/activation-nudge.png" alt="Activation nudge email — we haven't seen any events yet" width="100%"/></td>
-    <td width="33%" valign="top"><b>Journeys as code</b><br/><sub><code>activation-feature-highlight</code></sub><br/><img src="apps/docs/public/images/emails/activation-feature-highlight.png" alt="Feature highlight email — journeys are just TypeScript" width="100%"/></td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top"><b>What others build</b><br/><sub><code>activation-community</code></sub><br/><img src="apps/docs/public/images/emails/activation-community.png" alt="Community email — see what other teams ship" width="100%"/></td>
-    <td width="33%" valign="top"><b>Usage milestone</b><br/><sub><code>conversion-usage-milestone</code></sub><br/><img src="apps/docs/public/images/emails/conversion-usage-milestone.png" alt="Usage milestone email — 100 emails sent" width="100%"/></td>
-    <td width="33%" valign="top"><b>Trial ending</b><br/><sub><code>conversion-trial-expiring</code></sub><br/><img src="apps/docs/public/images/emails/conversion-trial-expiring.png" alt="Trial expiring email — your trial ends in 3 days" width="100%"/></td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top"><b>Win-back offer</b><br/><sub><code>conversion-winback-offer</code></sub><br/><img src="apps/docs/public/images/emails/conversion-winback-offer.png" alt="Win-back offer email — 20% off" width="100%"/></td>
-    <td width="33%" valign="top"><b>Milestone unlocked</b><br/><sub><code>retention-achievement</code></sub><br/><img src="apps/docs/public/images/emails/retention-achievement.png" alt="Achievement email — 10,000 emails delivered" width="100%"/></td>
-    <td width="33%" valign="top"><b>Weekly digest</b><br/><sub><code>retention-weekly-digest</code></sub><br/><img src="apps/docs/public/images/emails/retention-weekly-digest.png" alt="Weekly digest email — your Hogsend week" width="100%"/></td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top"><b>Dormancy check-in</b><br/><sub><code>reactivation-checkin</code></sub><br/><img src="apps/docs/public/images/emails/reactivation-checkin.png" alt="Reactivation check-in email — your project's gone quiet" width="100%"/></td>
-    <td width="33%" valign="top"><b>Final nudge</b><br/><sub><code>reactivation-final-nudge</code></sub><br/><img src="apps/docs/public/images/emails/reactivation-final-nudge.png" alt="Final nudge email — we'll leave it here" width="100%"/></td>
-    <td width="33%" valign="top"><b>NPS survey</b><br/><sub><code>feedback-nps-survey</code></sub><br/><img src="apps/docs/public/images/emails/feedback-nps-survey.png" alt="NPS survey email — how are we doing" width="100%"/></td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top"><b>Payment failed</b><br/><sub><code>churn-payment-failed</code></sub><br/><img src="apps/docs/public/images/emails/churn-payment-failed.png" alt="Payment failed email — we couldn't process your payment" width="100%"/></td>
-    <td width="33%"></td>
-    <td width="33%"></td>
-  </tr>
-</table>
-
----
-
-## Quick Example
-
-A `user_signed_up` event triggers this journey. It sends a welcome email, waits two days, checks if the user tried the core feature, and nudges them if not:
+A `user.signed_up` event enrolls the contact, splits a deterministic A/B subject test, waits durably for `project.created` (up to 48 hours), respects recipient local business hours, and holds out 10% to measure true causal lift:
 
 ```typescript
-import { days, defineJourney, sendEmail } from "@hogsend/engine";
-import { Events, Templates } from "./constants/index.js";
+import { days, defineJourney, hours, sendEmail } from "@hogsend/engine/journeys";
 
-export const activationWelcome = defineJourney({
+export const behavioralOnboarding = defineJourney({
   meta: {
-    id: "activation-welcome",
-    name: "Activation — Welcome Series",
+    id: "behavioral-onboarding",
+    name: "Play 1 — Behavioral Onboarding",
     enabled: true,
-    trigger: { event: Events.USER_CREATED },
+    trigger: { event: "user.signed_up" },
     entryLimit: "once",
-    exitOn: [{ event: Events.USER_DELETED }],
+    suppress: hours(12),
+    exitOn: [{ event: "user.deleted" }],
+    holdout: { percent: 10 },
+    goal: "revenue",
   },
 
   run: async (user, ctx) => {
+    const arm = await ctx.variant("welcome-subject", ["quickstart", "outcome"]);
+
     await sendEmail({
       to: user.email,
       userId: user.id,
+      journeyStateId: user.stateId,
       journeyName: user.journeyName,
-      template: Templates.ACTIVATION_WELCOME,
-      subject: "Welcome — let's get you set up",
+      template: "activation-quickstart",
+      subject:
+        arm === "outcome"
+          ? "Ship your first lifecycle journey in 10 minutes"
+          : "Welcome — let's get your workspace set up",
     });
 
-    await ctx.sleep({ duration: days(2), label: "post-welcome" });
-
-    const { found } = await ctx.history.hasEvent({
-      userId: user.id,
-      event: Events.FEATURE_USED,
+    const created = await ctx.waitForEvent({
+      event: "project.created",
+      timeout: days(2),
+      label: "await-first-project",
     });
 
-    if (!found) {
+    if (created.timedOut) {
+      const sendAt = await ctx.when.nextLocal(9, 30);
+      await ctx.sleepUntil(sendAt, { label: "local-morning-nudge" });
+      if (!(await ctx.guard.isSubscribed())) return;
+
       await sendEmail({
         to: user.email,
         userId: user.id,
+        journeyStateId: user.stateId,
         journeyName: user.journeyName,
-        template: Templates.ACTIVATION_NUDGE,
-        subject: "You haven't tried the key feature yet",
+        template: "activation-nudge",
+        subject: "Stuck on setup? Start from a working 1-command template",
       });
     }
   },
 });
 ```
 
-That `ctx.sleep(days(2))` literally pauses for two days and picks up exactly where it left off — durable execution via [Hatchet](https://hatchet.run) that survives deploys and restarts. Need to wait on _behavior_ instead of the clock? `ctx.waitForEvent({ event: Events.FEATURE_USED, timeout: days(7) })` parks the journey until that user fires the event (or the timeout wins), then resumes — and an `exitOn` match cancels the wait mid-flight.
+---
 
-> Full guide: **[Journeys](https://docs.hogsend.com/docs/guides/journeys)** | **[Buckets](https://docs.hogsend.com/docs/guides/buckets)** | **[Events](https://docs.hogsend.com/docs/guides/events)** | **[Email](https://docs.hogsend.com/docs/guides/email)** | **[Conditions](https://docs.hogsend.com/docs/guides/conditions)**
+## The Growth Engineer's Playbook
+
+Start from six clean, self-contained plays in [`examples/growth-playbook/`](examples/growth-playbook/README.md):
+
+| Play | File | Primitives Demonstrated |
+| :--- | :--- | :--- |
+| **1. Behavioral Onboarding** | [behavioral-onboarding.ts](examples/growth-playbook/src/journeys/behavioral-onboarding.ts) | `holdout`, `ctx.variant`, `ctx.waitForEvent`, `ctx.when.nextLocal` + `ctx.sleepUntil` |
+| **2. Trial-to-Paid Conversion** | [trial-conversion.ts](examples/growth-playbook/src/journeys/trial-conversion.ts) | `exitOn` mid-wait cancellation, `ctx.history.hasEvent`, `idempotencyLabel` |
+| **3. Payment Recovery (Dunning)** | [payment-recovery.ts](examples/growth-playbook/src/journeys/payment-recovery.ts) | `once_per_period`, escalating reminders, instant exit on `payment.succeeded` |
+| **4. Real-Time Dormancy Win-Back** | [dormancy-winback.ts](examples/growth-playbook/src/journeys/dormancy-winback.ts) | `bucketEntered("went-dormant")` real-time segment trigger, unsubscribe guard re-check |
+| **5. 1-Click NPS & Detractor Rescue** | [nps-detractor-rescue.ts](examples/growth-playbook/src/journeys/nps-detractor-rescue.ts) | Semantic email clicks with 30s scanner-burst protection, `lookback`, cross-journey `ctx.trigger` |
+| **6. Power-User Expansion & Referral** | [expansion-referral.ts](examples/growth-playbook/src/journeys/expansion-referral.ts) | Cross-channel orchestration (`sendFeedItem` in-app + `sendEmail`) |
 
 ---
 
-## Get Started
+## Engineering Highlights
 
-Scaffold a fresh app with `create-hogsend`. It generates a thin app that pins `@hogsend/engine` and holds your content — journeys, email templates, webhook sources — then installs everything from npm:
+Hogsend isn't a thin Resend wrapper — it solves the hard reliability and measurement problems teams usually spend months rebuilding:
+
+- **Two-layer replay-safe idempotency:** Durable journeys replay from the top on worker crashes or redeploys. Every `sendEmail()`, `sendSms()`, and `ctx.trigger()` is automatically keyed by `(hatchetRunId, nearestWaitLabel, discriminant)` and deduplicated via both durable memoization and Postgres unique indexes.
+- **Virtual-clock testing & CI simulation (`@hogsend/testing`):** Deterministic unit tests and `hogsend simulate` run the exact journey code against virtual time, scripted events, guard changes, and Vitest matchers (`toHaveSent`, `toHaveSentTimes`) — zero Docker or network calls.
+- **Causal incrementality & 8-model attribution (`@hogsend/attribution`):** Deterministic per-journey and global holdout cohorts compute real incremental lift and win probability alongside 8 pure, I/O-free attribution models (`first`, `last`, `lastNonDirect`, `linear`, `timeDecay`, `positionU`, `positionW`, `blended`).
+- **Real-time Buckets (`defineBucket()`):** Code-defined behavioral segments that recompute as events arrive (complementing 24h batch cohorts) and emit `bucket.entered` / `bucket.left` events to trigger journeys directly.
+- **Deferred scanner-burst filtering for 1-click email actions:** Enterprise scanners (SafeLinks, Proofpoint) pre-click every link in an email within seconds. Hogsend defers semantic click confirmation across a 30-second burst window so real human NPS/survey clicks win and scanner bursts are dropped.
+- **Provider-neutral "dumb wire" architecture:** `EmailProvider` (Resend, Postmark), `SmsProvider` (Twilio), and `AnalyticsProvider` (PostHog — optional) own only transport and webhook normalization. The engine owns React Email rendering, preferences, frequency caps, RFC 8058 one-click unsubscribe, and first-party link/open tracking.
+- **Agent-native workflows with human review:** Coding agents can prototype JSON Journey Blueprints over MCP (`@hogsend/mcp`) and promote proven ones into committed TypeScript via `hogsend blueprints promote`.
+
+---
+
+## How It Works
+
+Events arrive from your product (`@hogsend/js`, `@hogsend/react`, `@hogsend/client`), signed webhooks (Stripe, Clerk, Supabase, Segment), or PostHog. Durable journeys react across email, in-app, SMS, Discord, and Telegram, then feed opens, clicks, and lifecycle outcomes back onto the same contact spine.
+
+<p align="center">
+  <img src="hogsend-lifecycle.png" alt="Hogsend lifecycle architecture" width="100%" />
+</p>
+
+> Deep dive: **[Architecture](docs/architecture-current.md)** | **[How It Works](https://hogsend.com/docs/concepts/how-it-works)** | **[Buckets](https://hogsend.com/docs/guides/buckets)** | **[Why Hatchet?](https://hogsend.com/docs/concepts/why-hatchet)**
+
+---
+
+## Studio & Example Emails
+
+Hogsend ships with **Studio** (`@hogsend/studio`), an observe-and-operate admin SPA served at `/studio` on your API (or live in your browser at **[hogsend.com/demo](https://hogsend.com/demo)**). Authoring stays in git; Studio gives you live journey graphs, causal lift readouts, per-send delivery timelines, template previews, and operational controls.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>Sends</b><br/><sub>Filter, sort, and drill into every delivery + engagement timeline</sub><br/><img src="apps/docs/public/images/studio/studio-sends.png" alt="Hogsend Studio — email send log" width="100%"/></td>
+    <td width="50%" valign="top"><b>Journeys</b><br/><sub>Completion funnels, live node counts, and enable/disable toggles</sub><br/><img src="apps/docs/public/images/studio/studio-journeys.png" alt="Hogsend Studio — journeys view" width="100%"/></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>Templates</b><br/><sub>React Email catalog with live HTML previews and send-test</sub><br/><img src="apps/docs/public/images/studio/studio-templates.png" alt="Hogsend Studio — templates view" width="100%"/></td>
+    <td width="50%" valign="top"><b>Overview</b><br/><sub>Delivery, bounce, and engagement health across the instance</sub><br/><img src="apps/docs/public/images/studio/studio-overview.png" alt="Hogsend Studio — overview dashboard" width="100%"/></td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Preview all 13 bundled React Email lifecycle templates</b></summary>
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><b>Setup guide</b><br/><sub><code>activation-quickstart</code></sub><br/><img src="apps/docs/public/images/emails/activation-quickstart.png" alt="Setup guide email" width="100%"/></td>
+    <td width="33%" valign="top"><b>No events yet</b><br/><sub><code>activation-nudge</code></sub><br/><img src="apps/docs/public/images/emails/activation-nudge.png" alt="Activation nudge email" width="100%"/></td>
+    <td width="33%" valign="top"><b>Journeys as code</b><br/><sub><code>activation-feature-highlight</code></sub><br/><img src="apps/docs/public/images/emails/activation-feature-highlight.png" alt="Feature highlight email" width="100%"/></td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><b>What others build</b><br/><sub><code>activation-community</code></sub><br/><img src="apps/docs/public/images/emails/activation-community.png" alt="Community email" width="100%"/></td>
+    <td width="33%" valign="top"><b>Usage milestone</b><br/><sub><code>conversion-usage-milestone</code></sub><br/><img src="apps/docs/public/images/emails/conversion-usage-milestone.png" alt="Usage milestone email" width="100%"/></td>
+    <td width="33%" valign="top"><b>Trial ending</b><br/><sub><code>conversion-trial-expiring</code></sub><br/><img src="apps/docs/public/images/emails/conversion-trial-expiring.png" alt="Trial expiring email" width="100%"/></td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><b>Win-back offer</b><br/><sub><code>conversion-winback-offer</code></sub><br/><img src="apps/docs/public/images/emails/conversion-winback-offer.png" alt="Win-back offer email" width="100%"/></td>
+    <td width="33%" valign="top"><b>Milestone unlocked</b><br/><sub><code>retention-achievement</code></sub><br/><img src="apps/docs/public/images/emails/retention-achievement.png" alt="Achievement email" width="100%"/></td>
+    <td width="33%" valign="top"><b>Weekly digest</b><br/><sub><code>retention-weekly-digest</code></sub><br/><img src="apps/docs/public/images/emails/retention-weekly-digest.png" alt="Weekly digest email" width="100%"/></td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><b>Dormancy check-in</b><br/><sub><code>reactivation-checkin</code></sub><br/><img src="apps/docs/public/images/emails/reactivation-checkin.png" alt="Reactivation check-in email" width="100%"/></td>
+    <td width="33%" valign="top"><b>Final nudge</b><br/><sub><code>reactivation-final-nudge</code></sub><br/><img src="apps/docs/public/images/emails/reactivation-final-nudge.png" alt="Final nudge email" width="100%"/></td>
+    <td width="33%" valign="top"><b>NPS survey</b><br/><sub><code>feedback-nps-survey</code></sub><br/><img src="apps/docs/public/images/emails/feedback-nps-survey.png" alt="NPS survey email" width="100%"/></td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><b>Payment failed</b><br/><sub><code>churn-payment-failed</code></sub><br/><img src="apps/docs/public/images/emails/churn-payment-failed.png" alt="Payment failed email" width="100%"/></td>
+    <td width="33%"></td>
+    <td width="33%"></td>
+  </tr>
+</table>
+
+</details>
+
+---
+
+## Scaffold & Run Your Own App
+
+Hogsend is consumed as a versioned npm framework (`@hogsend/engine`) — never a fork. Scaffold a thin consumer app that holds only your journeys, buckets, templates, and webhook sources:
 
 ```bash
 pnpm create hogsend@latest my-app --domain mysite.com
 cd my-app
-
-pnpm bootstrap              # Docker, .env, Hatchet token, data-plane key, migrations
-pnpm hogsend dev            # API + worker + Studio, one terminal (Ctrl+C stops it all)
+pnpm bootstrap          # Docker, .env, Hatchet token, migrations
+pnpm hogsend dev        # API + worker + Studio at localhost:3002/studio
 ```
 
-`--domain` wires `EMAIL_FROM` + `EMAIL_DOMAIN` into the scaffold, and the create flow offers to run bootstrap for you. Prefer it by hand? `pnpm dev` + `pnpm worker:dev` in two terminals is the manual equivalent of `hogsend dev`'s run phase. Fire a `user.created` event (`pnpm hogsend dev --fire user.created --email you@example.com`) and watch the journey run. Upgrade the framework with `pnpm up "@hogsend/*"` — never a fork or a merge.
+Upgrade the framework anytime with `pnpm up "@hogsend/*"`.
 
-> Full guide: **[Installation](https://docs.hogsend.com/docs/getting-started/installation)** | **[Configuration](https://docs.hogsend.com/docs/getting-started/configuration)** | **[PostHog Setup](https://docs.hogsend.com/docs/getting-started/posthog-setup)**
+### Compact vs. Scaled Self-Hosting
 
-### The Hatchet token
-
-Journeys are durable, which is what lets `ctx.sleep(days(2))` pause for two days and survive deploys. That durability is backed by [Hatchet](https://hatchet.run), so you need a `HATCHET_CLIENT_TOKEN`. The local `docker compose` runs `hatchet-lite` for you — mint a token from its dashboard at [`localhost:8888`](http://localhost:8888), or use [Hatchet Cloud](https://cloud.onhatchet.run) if you'd rather not run it yourself.
-
-> Full guide: **[Hatchet setup](https://docs.hogsend.com/docs/getting-started/hatchet)**
-
-### Deploy
-
-Same app, deployed your way. One-click on Railway, or self-host the full stack anywhere that runs Node.js + Postgres:
+- **Compact single-process mode:** Set `HOGSEND_EMBEDDED_WORKER=true` to run the HTTP API and Hatchet worker inside one Node process, and omit `REDIS_URL` to use the built-in bounded in-memory cache/throttle fallback — cutting hosting cost significantly for smaller teams.
+- **Scaled deployment:** Run `api` and `worker` independently with PostgreSQL/TimescaleDB, Redis, and Hatchet (self-hosted or Hatchet Cloud).
 
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/hogsend-posthog-audience-stack?referralCode=dougie)
 
-> Full guide: **[Deploy on Railway](https://docs.hogsend.com/docs/operating/deploy-railway)** | **[Deploy with Docker](https://docs.hogsend.com/docs/operating/deploy-docker)**
+> Guides: **[Getting Started](https://hogsend.com/docs/getting-started)** | **[Test Mode](https://hogsend.com/docs/operating/test-mode)** | **[Deploy with Docker](https://hogsend.com/docs/operating/deploy-docker)** | **[CLI Reference](https://hogsend.com/docs/cli)**
 
 ---
 
-## CLI
+## Stack & Packages
 
-`@hogsend/cli` is the agent-native companion — install it with `pnpm add -g @hogsend/cli`, or run any command through `pnpm dlx @hogsend/cli`. It talks to a running instance's admin API; pass `--json` for machine-readable output.
-
-```bash
-hogsend dev         # Run the full local stack: infra, API + worker, health, URLs
-hogsend domain      # Set up + verify the sending domain (DNS records, auto-apply)
-hogsend doctor      # Probe a running instance's health
-hogsend journeys    # List, inspect, enable, and disable journeys
-hogsend contacts    # List, inspect, and trace contact activity
-hogsend stats       # System-wide overview metrics
-hogsend events      # Stream a single user's event history
-hogsend setup       # Local onboarding — docker compose up, gen secret, db:migrate
-hogsend skills      # Install bundled Claude Code skills into .claude/skills
-hogsend eject       # Vendor a @hogsend/* package into vendor/<name>
-hogsend patch       # Patch a package via pnpm's native patch flow
-```
-
-> Full reference: **[CLI Reference](https://docs.hogsend.com/docs/cli)**
+| Layer | Packages / Tools |
+| :--- | :--- |
+| **Core Engine** | `@hogsend/engine`, `@hogsend/core`, `@hogsend/db` (Hono, Drizzle ORM, PostgreSQL) |
+| **Durable Execution** | Hatchet (`ctx.sleep`, `ctx.waitForEvent`, replay-safe tasks) |
+| **Email & SMS** | `@hogsend/email` (React Email), `@hogsend/sms`, `@hogsend/plugin-resend`, `@hogsend/plugin-postmark`, `@hogsend/plugin-twilio` |
+| **SDKs & UI** | `@hogsend/js`, `@hogsend/react`, `@hogsend/client`, `@hogsend/studio` |
+| **Testing, CLI & AI** | `@hogsend/testing`, `@hogsend/cli` (`hogsend`), `create-hogsend`, `@hogsend/mcp` |
+| **Growth & Attribution** | `@hogsend/attribution`, `@hogsend/plugin-posthog`, `@hogsend/plugin-discord`, `@hogsend/plugin-telegram`, `@hogsend/plugin-meta-capi`, `@hogsend/plugin-apollo` |
 
 ---
 
-## Studio
+## Contributing & License
 
-Hogsend ships with **Studio** — a read-and-operate admin UI for your instance. It's built to **observe, not author**: journeys and templates stay code-first, while the Studio shows you what's happening and gives you a few targeted actions (resend a failed send, enable/disable a journey, un-suppress a contact, send a test, manage API keys). It's a static SPA over the same `/v1/admin/*` API the [CLI](#cli) drives, so everything you can see is also scriptable.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, Biome style rules, and testing instructions.
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><b>Sends</b><br/><sub>Every email — filter, sort, and drill into the delivery + engagement timeline</sub><br/><img src="apps/docs/public/images/studio/studio-sends.png" alt="Hogsend Studio — email send log with delivery and engagement status" width="100%"/></td>
-    <td width="50%" valign="top"><b>Journeys</b><br/><sub>Enrollment and completion rates per journey, with an enable/disable toggle</sub><br/><img src="apps/docs/public/images/studio/studio-journeys.png" alt="Hogsend Studio — per-journey completion rates and funnels" width="100%"/></td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><b>Templates</b><br/><sub>The template catalog with a live preview, per-template stats, and send-test</sub><br/><img src="apps/docs/public/images/studio/studio-templates.png" alt="Hogsend Studio — template catalog with live preview and stats" width="100%"/></td>
-    <td width="50%" valign="top"><b>Overview</b><br/><sub>Delivery and engagement metrics for the whole instance at a glance</sub><br/><img src="apps/docs/public/images/studio/studio-overview.png" alt="Hogsend Studio — overview metrics dashboard" width="100%"/></td>
-  </tr>
-</table>
-
-The engine serves the built Studio at **`/studio`** on your API — same origin, so it uses your session cookie and needs no extra config (in the dogfood monorepo, build it once with `pnpm --filter @hogsend/studio build`). Or drive any instance from your machine with the CLI:
-
-```bash
-hogsend studio --open                                   # serve locally, open browser
-hogsend studio --base-url https://api.example.com --open
-```
-
-> Full guide: **[Studio](https://docs.hogsend.com/docs/operating/studio)** | **[hogsend studio](https://docs.hogsend.com/docs/cli/studio)**
-
-### Desktop app
-
-**Hogsend Desktop** is a native macOS menubar companion. It polls your instance's `/v1/health` for a live status glyph (🟢/🟡/🔴), raises native notifications on send/journey failures or a worker going offline, and opens the **real** Studio in a native window — it embeds Studio, it's not a fork. Add one or more instances by URL and switch between them; optionally store credentials in the macOS Keychain for auto-login, and let the built-in updater keep it current.
-
-Download the universal (Apple Silicon + Intel) `.dmg` from GitHub Releases: **[Hogsend.dmg](https://github.com/dougwithseismic/hogsend/releases/download/desktop-latest/Hogsend.dmg)**. It isn't notarized yet, so on first launch clear the quarantine flag once with `xattr -dr com.apple.quarantine /Applications/Hogsend.app` (or right-click → Open); after that, auto-updates are seamless.
-
-> Full guide: **[Desktop app](https://docs.hogsend.com/docs/operating/desktop)** | **[All releases](https://github.com/dougwithseismic/hogsend/releases)**
-
----
-
-## Reporting
-
-Every send is recorded — template, recipient, journey, and the full engagement trail (delivered, opened, clicked, bounced, complained) — and it's all queryable over the admin API. No external analytics, no ETL; the numbers are SQL aggregates computed on demand.
-
-```bash
-# What was sent to one user, oldest first
-curl -H "Authorization: Bearer $ADMIN_API_KEY" \
-  "$API/v1/admin/emails?userId=user_abc123&sort=createdAt&order=asc"
-
-# Opened emails from a specific journey
-curl -H "Authorization: Bearer $ADMIN_API_KEY" \
-  "$API/v1/admin/emails?journeyId=activation-welcome&engagement=opened"
-
-# One send's full delivery timeline (queued → sent → delivered → opened → clicked)
-curl -H "Authorization: Bearer $ADMIN_API_KEY" "$API/v1/admin/emails/$ID"
-
-# Per-template performance over a window
-curl -H "Authorization: Bearer $ADMIN_API_KEY" \
-  "$API/v1/admin/metrics/emails?from=2026-05-01T00:00:00Z"
-```
-
-- **`GET /v1/admin/emails`** — filter by `templateKey`, `category`, `status`, `journeyId`, `userId`, `engagement` (opened/clicked/bounced/complained), and a date window; sort by any lifecycle timestamp. Each row resolves who it went to and from which journey.
-- **`GET /v1/admin/emails/{id}`** — a single send with a chronological `events[]` timeline and every tracked-link click (URL, IP, user agent).
-- **`GET /v1/admin/metrics/emails`** — per-template `sent`/`delivered`/`opened`/`clicked`/`bounced` with delivery, open, click, and click-to-delivery rates over an optional window.
-
-> Full guide: **[Email Operations](https://docs.hogsend.com/docs/operating/emails)** | **[Metrics & Analytics](https://docs.hogsend.com/docs/operating/metrics)** | **[API Reference](https://docs.hogsend.com/docs/api/emails)**
-
----
-
-## Stack
-
-| Concern | Tool |
-|---------|------|
-| HTTP API | Hono on Node.js |
-| Durable execution | Hatchet (sleeps, retries, event routing) |
-| Database | TimescaleDB (Postgres 18) via Drizzle ORM |
-| Cache | Redis |
-| Email delivery | Resend by default (`@hogsend/plugin-resend`) — swappable: Postmark via `@hogsend/plugin-postmark`, or any provider implementing the contract |
-| Product analytics | PostHog (`@hogsend/plugin-posthog`) |
-| Email templates | React Email |
-| CLI | TypeScript on Node (`@hogsend/cli`) |
-| MCP server | `@hogsend/mcp` — stdio (`npx @hogsend/mcp`) + hosted `POST /v1/mcp`, for Claude Desktop / Cursor / claude.ai |
-| Deploy | Railway (one-click), Docker Compose, or bring-your-own |
-
-Plugins are standalone packages — create your own for Slack, Twilio, or any service. See **[Creating Plugins](https://docs.hogsend.com/docs/guides/plugins)**.
-
-The email provider is the one swappable wire. Resend is the default; Postmark ships as an opt-in (`pnpm add @hogsend/plugin-postmark@latest`, then set `EMAIL_PROVIDER=postmark`), and SES-style providers slot in behind the same `EmailProvider` contract. Tracking, preferences, and delivery records stay engine-owned, so first-party open/click tracking works no matter which provider you wire in.
-
----
-
-## Explore the Docs
-
-| Section | What's there |
-|---------|-------------|
-| **[Getting Started](https://docs.hogsend.com/docs/getting-started)** | Installation, PostHog setup, configuration reference |
-| **[Concepts](https://docs.hogsend.com/docs/concepts/how-it-works)** | How it works, why PostHog, why Hatchet, philosophy |
-| **[Compare](https://docs.hogsend.com/docs/compare)** | Hogsend vs Customer.io, Loops, Brevo, ActiveCampaign — feature matrix and migration |
-| **[Building](https://docs.hogsend.com/docs/guides/journeys)** | Journeys, buckets, events, email, conditions, creating plugins |
-| **[CLI Reference](https://docs.hogsend.com/docs/cli)** | Every command documented with examples |
-| **[Operating](https://docs.hogsend.com/docs/operating)** | Deployment, auth, monitoring, metrics, bulk ops, troubleshooting |
-| **[API Reference](https://docs.hogsend.com/docs/api)** | Every endpoint with request/response examples |
-
----
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, code style, and how to submit changes.
-
-## License
-
-[Elastic License 2.0 (ELv2)](LICENSE) — use, modify, and self-host freely. You can't offer it as a managed service or remove license key functionality. See [LICENSE](LICENSE) for full terms.
+Licensed under the [MIT License](LICENSE). Built by [Doug Silkstone](https://www.linkedin.com/in/dougsilkstone/).

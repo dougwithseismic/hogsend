@@ -1,0 +1,19 @@
+{
+  "name": "Onboarding — user activates within 6 hours",
+  "description": "User creates a project 6 hours after signup. waitForEvent resumes immediately and branches to the power-workflows email.",
+  "journey": "behavioral-onboarding",
+  "now": "2026-06-01T14:00:00Z",
+  "timezone": "Europe/London",
+  "user": {
+    "id": "usr_active_02",
+    "email": "sam@acme.dev",
+    "properties": { "plan": "free" }
+  },
+  "events": [
+    {
+      "after": "6h",
+      "event": "project.created",
+      "properties": { "projectId": "proj_1" }
+    }
+  ]
+}
