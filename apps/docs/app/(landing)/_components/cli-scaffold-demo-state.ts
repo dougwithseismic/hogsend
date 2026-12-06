@@ -240,7 +240,7 @@ export function submittedPromptLines(
 
 /* ------------------------------------------------------------- the script -- */
 
-const DOCS = "docs.hogsend.com";
+const DOCS = "hogsend.com/docs";
 const DISCORD = "discord.gg/rv6eZNvYrr";
 const STUDIO_LOCAL_URL = "http://localhost:3002/studio";
 
@@ -556,7 +556,7 @@ function bootstrapEvents(a: ScaffoldAnswers): DemoEvent[] {
       t(" "),
       dim("local bootstrap"),
       t(" "),
-      dim("· docs.hogsend.com"),
+      dim("· hogsend.com/docs"),
     ],
   ]);
 
@@ -665,7 +665,7 @@ function bootstrapEvents(a: ScaffoldAnswers): DemoEvent[] {
     [
       t("  "),
       dim("Docs".padEnd(9)),
-      cyan("https://docs.hogsend.com"),
+      cyan("https://hogsend.com/docs"),
       dim("   # guides + first journey: src/journeys/welcome.ts"),
     ],
     [

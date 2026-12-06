@@ -11,6 +11,7 @@
       "!packages/create-hogsend/template",
       "!packages/db/drizzle",
       "!apps/course/drizzle",
+      "!apps/docs/public/demo",
       "!.claude"
     ]
   },

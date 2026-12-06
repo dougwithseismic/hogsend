@@ -1067,11 +1067,10 @@ function _PsStudioDemo() {
           </h2>
 
           <p className="max-w-[380px] text-white/75 text-base leading-[24px] tracking-[-0.025em] lg:pt-2">
-            demo.hogsend.com is a stock Hogsend install seeded as Forgeline — a
-            fictional AI code-review product with six months of contacts,
-            journeys, sends, opens, and clicks. The sign-in is shared, and no
-            email provider is configured, so nothing you do in it can send real
-            mail.{" "}
+            hogsend.com/demo runs the real @hogsend/studio SPA right in your
+            browser, pre-seeded as Forgeline — a fictional AI code-review
+            product with contacts, journeys, sends, causal holdout lift, and
+            real-time buckets. No sign-in required.{" "}
             <Link
               href="/docs/operating/studio"
               className="font-medium text-white"
@@ -4047,7 +4046,7 @@ function PsEconomics() {
               </div>
               <div className="mt-6 flex flex-col">
                 {[
-                  { key: "Software", value: "$0, ELv2" },
+                  { key: "Software", value: "$0, MIT" },
                   { key: "Hosting", value: "your infrastructure" },
                   { key: "Sending", value: "your Resend / Postmark" },
                   { key: "Per contact", value: "nothing" },
@@ -4297,7 +4296,7 @@ function PsUseCases() {
 const FAQ = [
   {
     q: "Is Hogsend open source?",
-    a: "Hogsend is source-available under the Elastic License 2.0 (ELv2). You can read, modify, and self-host all of it for free; the only restriction is offering Hogsend itself as a managed service.",
+    a: "Yes — Hogsend is open source under the MIT License. You can read, modify, fork, and self-host all of it freely for personal or commercial use.",
   },
   {
     q: "What does Hogsend cost?",
@@ -4486,11 +4485,7 @@ function PsClosingCta() {
                 "Feature matrix vs Loops, Klaviyo & more",
                 "/docs/compare/feature-matrix",
               ],
-              [
-                "Source-available",
-                "ELv2 — read the code on GitHub",
-                GITHUB_URL,
-              ],
+              ["Open source", "MIT — read the code on GitHub", GITHUB_URL],
             ] as const
           ).map(([label, detail, href], i) => (
             <Link

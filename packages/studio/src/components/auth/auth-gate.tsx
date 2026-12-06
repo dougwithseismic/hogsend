@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { getAuthStatus } from "@/lib/api";
 import { useSession } from "@/lib/auth-client";
+import { config } from "@/lib/config";
 import {
   AuthScreen,
   AuthShell,
@@ -52,6 +53,13 @@ function clearResetTokenFromUrl(): void {
  * 4. With a session present, render the children (the authed app shell).
  */
 export function AuthGate({ children }: { children: ReactNode }) {
+  if (config.isDemo) {
+    return <>{children}</>;
+  }
+  return <AuthGateInner>{children}</AuthGateInner>;
+}
+
+function AuthGateInner({ children }: { children: ReactNode }) {
   // Capture the reset token ONCE on mount, then clear it from the URL bar so the
   // secret doesn't linger in history. If present, we open straight into `reset`.
   const [resetToken] = useState(() => {

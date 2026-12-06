@@ -38,7 +38,7 @@ export function StudioGallery({ shots }: { shots: StudioShot[] }) {
               <span className="size-2.5 rounded-full bg-white/15" />
             </div>
             <span className="min-w-0 truncate font-mono text-[11px] text-white/40 tracking-wide">
-              demo.hogsend.com{active.path} — Forgeline
+              hogsend.com/demo{active.path} — Forgeline
             </span>
           </div>
           <span className="flex shrink-0 items-center gap-1.5 font-mono text-[#23c489] text-[11px]">

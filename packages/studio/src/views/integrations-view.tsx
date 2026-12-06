@@ -423,7 +423,7 @@ export function IntegrationsView() {
           description="Register a connector or destination in code, then it appears here to connect."
           action={
             <a
-              href="https://docs.hogsend.com/docs/guides/events"
+              href="https://hogsend.com/docs/guides/events"
               target="_blank"
               rel="noreferrer"
             >

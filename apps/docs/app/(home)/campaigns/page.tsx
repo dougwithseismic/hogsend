@@ -185,7 +185,7 @@ export default function CampaignsPage(): JSX.Element {
         image={{
           src: campaignsListShot,
           alt: "Hogsend Studio — the Campaigns view, listing scheduled, sent, and canceled campaigns with live progress",
-          label: "demo.hogsend.com/studio/campaigns",
+          label: "hogsend.com/demo/campaigns",
         }}
       >
         The Campaigns view shows every campaign's status, audience, scheduled

@@ -19,17 +19,15 @@ export function StudioDemoCallout({
         Live demo
       </p>
       <p className="mt-2.5 text-sm text-white/75 leading-6">
-        You can click around a real Studio before you install anything.
-        demo.hogsend.com is a stock Hogsend install seeded as Forgeline — a
-        fictional AI code-review product with six months of contacts, sends,
-        journeys, and campaigns. The shared sign-in is on its landing page; no
-        email provider is configured, so nothing in it can send real mail.
+        You can click around the real Studio before you install anything. The
+        interactive Forgeline demo runs the full{" "}
+        <code className="font-mono text-white/90">@hogsend/studio</code> SPA
+        right in your browser with contacts, sends, journeys, buckets, causal
+        holdout lift, and templates — no login required and zero emails sent.
       </p>
       <TrackDemoClick placement={placement}>
         <a
           href={DEMO_URL}
-          target="_blank"
-          rel="noreferrer"
           className="mt-4 inline-flex items-center rounded-[6px] bg-white px-4 py-2 font-medium text-[#0a0a0a] text-sm transition-colors hover:bg-white/90"
         >
           Open the live demo →
