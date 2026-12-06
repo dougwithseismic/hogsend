@@ -8,6 +8,7 @@ import {
   getPostHog,
   getRedisIfConnected,
   reportApiReady,
+  startEmbeddedWorkerIfEnabled,
 } from "@hogsend/engine";
 import { mcpRoutes } from "@hogsend/mcp";
 import { discordActions } from "@hogsend/plugin-discord";
@@ -183,10 +184,19 @@ server.requestTimeout = 30_000;
 server.headersTimeout = 60_000;
 server.keepAliveTimeout = 72_000;
 
+// Compact single-process deploy: set HOGSEND_EMBEDDED_WORKER=true to run the
+// Hatchet worker inline inside the API process (no separate worker service).
+const embeddedWorker = startEmbeddedWorkerIfEnabled({
+  container: client,
+  journeys,
+  buckets,
+});
+
 async function shutdown(signal: string) {
   logger.info(`${signal} received, shutting down gracefully`);
   server.close(async () => {
     await Promise.allSettled([
+      embeddedWorker?.stop(),
       client.dbClient.end({ timeout: 5 }),
       getPostHog()?.shutdown(),
       getRedisIfConnected()?.quit(),

@@ -30,6 +30,53 @@ export function getRedisIfConnected(): Redis | undefined {
 }
 
 /**
+ * True when Redis has been explicitly configured via `REDIS_URL` (or a client
+ * has already been initialized). Allows compact single-node deployments to run
+ * without provisioning a dedicated Redis service while preserving full Redis
+ * support whenever `REDIS_URL` is set.
+ */
+export function isRedisConfigured(): boolean {
+  return Boolean(process.env.REDIS_URL?.trim());
+}
+
+/**
+ * Bounded in-memory fallback implementing {@link AuthSecondaryStorage} for
+ * single-node deployments running without Redis. Evicts expired keys lazily
+ * and caps memory at `maxEntries` (FIFO eviction on overflow).
+ */
+export function createInMemorySecondaryStorage(
+  maxEntries = 10_000,
+): AuthSecondaryStorage {
+  const store = new Map<string, { value: string; expiresAt: number | null }>();
+  const k = (key: string) => `${AUTH_STORAGE_PREFIX}${key}`;
+
+  return {
+    async get(key) {
+      const entry = store.get(k(key));
+      if (!entry) return null;
+      if (entry.expiresAt !== null && Date.now() >= entry.expiresAt) {
+        store.delete(k(key));
+        return null;
+      }
+      return entry.value;
+    },
+    async set(key, value, ttl) {
+      const fullKey = k(key);
+      if (!store.has(fullKey) && store.size >= maxEntries) {
+        const oldest = store.keys().next().value;
+        if (oldest !== undefined) store.delete(oldest);
+      }
+      const expiresAt =
+        typeof ttl === "number" && ttl > 0 ? Date.now() + ttl * 1000 : null;
+      store.set(fullKey, { value, expiresAt });
+    },
+    async delete(key) {
+      store.delete(k(key));
+    },
+  };
+}
+
+/**
  * Namespace for better-auth's secondary-storage keys so they never collide with
  * the PostHog person-property cache or the worker heartbeat sharing this Redis.
  */

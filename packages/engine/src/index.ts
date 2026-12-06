@@ -650,6 +650,7 @@ export {
   isGlobalControl,
   isHeldOut,
 } from "./lib/holdout.js";
+export { IdRegistry } from "./lib/id-registry.js";
 // --- Identity service (resolve/merge + analytics merge propagation, §7) ---
 export {
   createIdentityService,
@@ -763,9 +764,11 @@ export {
 } from "./lib/provider-credentials.js";
 export {
   type AuthSecondaryStorage,
+  createInMemorySecondaryStorage,
   createRedisSecondaryStorage,
   getRedis,
   getRedisIfConnected,
+  isRedisConfigured,
 } from "./lib/redis.js";
 // --- Referral intent layer (the ONE place the store is called AND emits) ---
 export {
@@ -1105,6 +1108,7 @@ export {
 export {
   type CreateWorkerOptions,
   createWorker,
+  startEmbeddedWorkerIfEnabled,
   type Worker,
 } from "./worker.js";
 // --- History contact_id backfill (PRD 04): periodic reconcile sweep + enqueue,
