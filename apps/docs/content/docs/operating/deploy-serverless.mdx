@@ -1,0 +1,149 @@
+---
+title: Vercel, Cloudflare Workers & Low-Cost Hosting
+description: Run your site, Studio demo, and SDKs on Vercel ($0/mo) or Cloudflare Workers ($0–$5/mo), and cut engine infra to a single compact process with embedded worker mode and optional Redis.
+---
+
+You do not need a four-container cluster to run Hogsend. Each layer of the stack has a clean low-cost or $0 hosting path — the only hard constraint is where the **Hatchet worker** runs, because it holds a persistent gRPC stream.
+
+## What runs where
+
+| Layer | Vercel Hobby ($0/mo) | Cloudflare Workers ($0–$5/mo) | Single small container (~$5/mo) |
+|---|---|---|---|
+| **Client & React SDKs** (`@hogsend/js`, `@hogsend/react`, `@hogsend/client`) | Native (Edge & Node) | Native (`fetch`-only) | Native |
+| **Docs site + `/demo` Studio SPA** (`apps/docs`) | Native — $0/mo | `@opennextjs/cloudflare` (or Cloudflare Pages static) | Docker (`Dockerfile.docs`) |
+| **Hogsend HTTP API** (Hono) | Works on Node Functions with external Postgres + Hatchet Cloud | Works with Hyperdrive / HTTP Postgres | Recommended (pairs with embedded worker) |
+| **Hatchet Worker** (durable sleeps & sends) | Not suitable (request-scoped) | Not suitable (request-scoped) | **Required** (persistent gRPC stream) |
+
+<Callout type="info">
+  **Why the worker needs a long-lived process:** Hatchet workers hold a persistent gRPC connection to receive durable task dispatches (`ctx.sleep`, `ctx.waitForEvent`, retries). Put your web app, docs, and static Studio demo on Vercel or Cloudflare for $0, and run the engine in **compact single-process mode** on one tiny container.
+</Callout>
+
+---
+
+## Compact single-process engine (1 container, no Redis)
+
+Since `@hogsend/engine@0.69.0`, smaller deployments can collapse the API, worker, and Redis into **one container**:
+
+```bash
+# Run the Hatchet worker inside the API process (graceful shutdown on SIGTERM/SIGINT)
+HOGSEND_EMBEDDED_WORKER=true
+
+# Omit REDIS_URL to use the built-in bounded in-memory cache & rate-limit fallback
+# (add REDIS_URL later when scaling past 1 replica or using hosted account linking)
+```
+
+Pair that single container (a ~$5/mo Hetzner/Fly/DigitalOcean VPS, or Railway with App Sleeping) with:
+- **Postgres:** Neon or Supabase free tier (or local Postgres on the same VPS)
+- **Hatchet:** Hatchet Cloud free tier (`HATCHET_CLIENT_TLS_STRATEGY=tls`) or self-hosted `hatchet-lite`
+- **Email:** Resend or Postmark free tier
+
+When traffic grows, drop `HOGSEND_EMBEDDED_WORKER`, split `api` and `worker` into separate services, and add `REDIS_URL` — zero code changes required.
+
+---
+
+## Hosting the docs site + `/demo` on Vercel ($0/mo)
+
+`apps/docs` prerenders 297 static routes (`/`, `/docs/**`, `/pricing`, `/recipes/**`, `/playbook/**`, `/articles/**`) and serves the zero-backend Forgeline Studio SPA from `apps/docs/public/demo/**` via Next.js `rewrites`. None of the public showcase routes touch Postgres.
+
+### 1. Gate `output: "standalone"` for Docker-only builds
+
+In `apps/docs/next.config.mjs`, keep `output: "standalone"` for `Dockerfile.docs` and let Vercel use its native Next.js output:
+
+```js
+const config = {
+  reactStrictMode: true,
+  ...(process.env.VERCEL ? {} : { output: "standalone" }),
+  outputFileTracingRoot: fileURLToPath(new URL("../../", import.meta.url)),
+  // existing rewrites (/demo, /relay/*) and redirects work natively on Vercel
+};
+```
+
+Make `apps/docs/scripts/assemble-standalone.mjs` exit cleanly when `process.env.VERCEL` is set so `postbuild` is a no-op on Vercel.
+
+### 2. Vercel monorepo settings
+
+- **Framework Preset:** `Next.js`
+- **Root Directory:** `apps/docs`
+- **Install Command:** `pnpm install --frozen-lockfile`
+- **Build Command:** `pnpm --workspace-root exec turbo run build --filter=@hogsend/docs`
+- **Node.js Version:** `22.x`
+
+### 3. Environment variables
+
+- **Public site + `/docs` + `/demo` + `/api/search`:** zero env vars required.
+- **Optional:**
+  - `NEXT_PUBLIC_POSTHOG_KEY` — cookieless analytics proxied through `/relay/*`.
+  - `HOGSEND_INGEST_URL` + `HOGSEND_INGEST_KEY` — enables `POST /api/subscribe`.
+  - `DATABASE_URL` + `BETTER_AUTH_SECRET` + `BETTER_AUTH_URL` — only if keeping `/sign-in` and `/portal` active (works with Neon or Supabase Postgres).
+
+### 4. DNS & redirects
+
+Point `hogsend.com`, `www.hogsend.com`, and `docs.hogsend.com` at Vercel, and add a Cloudflare Redirect Rule for `demo.hogsend.com/*` → `https://hogsend.com/demo/$1` (`301`).
+
+---
+
+## Hosting on Cloudflare Workers (`@opennextjs/cloudflare`)
+
+Cloudflare Workers serves all static pages and `/demo/**` from Workers Static Assets at the edge, while running Next.js route handlers in V8 isolates.
+
+### Trade-offs to note first
+
+1. **Bundle size:** Workers Free caps compressed Worker bundles at **3 MiB**. A full Next.js 16 + Fumadocs + Better Auth server bundle typically lands around 3.5–6 MiB compressed, so plan on **Workers Paid ($5/mo, 10 MiB limit)** unless unused auth/portal API routes are removed.
+2. **Postgres connections:** `apps/docs/lib/db/index.ts` uses `postgres` (`postgres.js`) over TCP. On Workers, either bind **Cloudflare Hyperdrive**, switch to `@neondatabase/serverless` over HTTPS, or leave `DATABASE_URL` unset if `/portal` and `/sign-in` aren't used.
+3. **Pure static alternative ($0/mo):** If you only need the landing page, docs, and `/demo` (no dynamic `/api/*` routes), switch to Next.js static export (`output: "export"`) + Fumadocs static search JSON and deploy directly to **Cloudflare Pages** for $0/mo with unlimited bandwidth.
+
+### Setup with `@opennextjs/cloudflare`
+
+Install the adapter and Wrangler in `apps/docs`:
+
+```bash
+pnpm --filter @hogsend/docs add -D @opennextjs/cloudflare wrangler
+```
+
+Create `apps/docs/open-next.config.ts`:
+
+```ts
+import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+
+export default defineCloudflareConfig();
+```
+
+Create `apps/docs/wrangler.jsonc`:
+
+```jsonc
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hogsend-docs",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "routes": [
+    { "pattern": "hogsend.com", "custom_domain": true },
+    { "pattern": "www.hogsend.com", "custom_domain": true },
+    { "pattern": "docs.hogsend.com", "custom_domain": true }
+  ]
+}
+```
+
+Build workspace dependencies and deploy:
+
+```bash
+pnpm exec turbo run build --filter=@hogsend/docs^...
+pnpm --filter @hogsend/docs exec opennextjs-cloudflare build
+pnpm --filter @hogsend/docs exec opennextjs-cloudflare deploy
+```
+
+---
+
+## Next steps
+
+<Cards>
+  <Card title="Deploy with Docker" href="/docs/operating/deploy-docker" />
+  <Card title="Deploy on Railway" href="/docs/operating/deploy-railway" />
+  <Card title="Bring your own orchestrator" href="/docs/operating/deploy-byo" />
+  <Card title="Configuration reference" href="/docs/getting-started/configuration" />
+</Cards>
