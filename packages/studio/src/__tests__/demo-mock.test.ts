@@ -10,7 +10,10 @@ import type {
   JourneyGraphResponse,
   JourneyImpact,
   JourneyListItem,
+  MintedStreamKey,
   OverviewMetrics,
+  PortfolioOverview,
+  StreamItem,
   TemplatePreview,
 } from "../lib/admin-api";
 import { handleDemoRequest } from "../lib/demo-mock";
@@ -149,5 +152,43 @@ describe("Forgeline static demo mock adapter", () => {
       "/v1/admin/flags",
     );
     expect(flags.flags.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("supports multi-app streams portfolio overview, CRUD, key minting, and event filtering", async () => {
+    const overview = await handleDemoRequest<PortfolioOverview>(
+      "GET",
+      "/v1/admin/streams/overview",
+    );
+    expect(overview.totals.streams).toBeGreaterThanOrEqual(4);
+    expect(overview.streams.length).toBeGreaterThanOrEqual(4);
+
+    const created = await handleDemoRequest<{ stream: StreamItem }>(
+      "POST",
+      "/v1/admin/streams",
+      undefined,
+      {
+        name: "Mobile Companion",
+        slug: "mobile-companion",
+        kind: "mobile",
+        origins: ["https://m.forgeline.dev"],
+        color: "#06b6d4",
+      },
+    );
+    expect(created.stream.slug).toBe("mobile-companion");
+
+    const minted = await handleDemoRequest<MintedStreamKey>(
+      "POST",
+      `/v1/admin/streams/${created.stream.id}/key`,
+      undefined,
+      { publishable: true },
+    );
+    expect(minted.key).toContain("pk_live_");
+    expect(minted.streamId).toBe(created.stream.id);
+
+    const archived = await handleDemoRequest<{ archived: boolean }>(
+      "DELETE",
+      `/v1/admin/streams/${created.stream.id}`,
+    );
+    expect(archived.archived).toBe(true);
   });
 });

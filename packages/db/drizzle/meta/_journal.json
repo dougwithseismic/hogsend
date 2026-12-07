@@ -533,6 +533,13 @@
       "when": 1795298692318,
       "tag": "0075_perpetual_queen_noir",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796678502300,
+      "tag": "0076_concerned_radioactive_man",
+      "breakpoints": true
     }
   ]
 }

@@ -46,6 +46,7 @@ import { recordFunnelProgressAtIngest } from "./funnel-progress.js";
 import { applyFunnelTransitionsAtIngest } from "./funnel-transitions.js";
 import { associateGroups } from "./groups.js";
 import type { Logger } from "./logger.js";
+import { touchStreamLastEvent } from "./streams.js";
 
 export interface IngestEvent {
   event: string;
@@ -112,6 +113,11 @@ export interface IngestEvent {
    * so the Events feed can show + filter by origin. Optional (null when unset).
    */
   source?: string;
+  /**
+   * PRD 18 — owning Stream UUID (connected web app / product / service).
+   * Resolved on the ingest route from explicit slug, key binding, or Origin.
+   */
+  streamId?: string | null;
 }
 
 /**
@@ -529,6 +535,7 @@ export async function ingestEvent(opts: {
         value,
         currency,
         source: event.source ?? null,
+        streamId: event.streamId ?? null,
         idempotencyKey: event.idempotencyKey,
         // PRD 04 dual-write. The resolve ABOVE already produced this — zero new
         // queries, and no D6 wrapper is needed because there is no new failure
@@ -559,6 +566,7 @@ export async function ingestEvent(opts: {
         value,
         currency,
         source: event.source ?? null,
+        streamId: event.streamId ?? null,
         // PRD 04 dual-write — same already-resolved value as the idempotent
         // branch above, NULL on a refused resolve by design.
         contactId,
@@ -567,6 +575,9 @@ export async function ingestEvent(opts: {
       .returning({ id: userEvents.id, occurredAt: userEvents.occurredAt });
     insertedRow = result[0];
   }
+
+  // PRD 18 — fire-and-forget heartbeat bump (debounced 60s per stream in memory).
+  touchStreamLastEvent(db, event.streamId);
 
   // (2b) §5.3 — fire the provider-neutral identity merge at the two resolver
   // outcomes where two keys fold into one (collide-MERGE or canonical-key flip).

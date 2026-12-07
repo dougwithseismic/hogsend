@@ -555,6 +555,8 @@ const listRoute = createRoute({
         .enum(["lastSeen", "members", "revenue", "name"])
         .default("lastSeen"),
       order: z.enum(["desc", "asc"]).default("desc"),
+      // PRD 18 — filter to groups active in a specific Stream.
+      streamId: z.string().uuid().optional(),
     }),
   },
   responses: {
@@ -671,7 +673,7 @@ export const groupsRouter = new OpenAPIHono<AppEnv>()
   .openapi(listRoute, async (c) => {
     const container = c.get("container");
     const { db, logger } = container;
-    const { limit, offset, groupType, search, sort, order } =
+    const { limit, offset, groupType, search, sort, order, streamId } =
       c.req.valid("query");
 
     // Resolve the FX lens ONCE per request (fail-soft: off/unavailable ⇒
@@ -691,6 +693,16 @@ export const groupsRouter = new OpenAPIHono<AppEnv>()
                 ilike(groups.groupKey, `%${escapeLike(search)}%`),
                 ilike(groups.displayName, `%${escapeLike(search)}%`),
               ),
+            ]
+          : []),
+        ...(streamId
+          ? [
+              sql`exists (
+                select 1 from user_events ue
+                where ue.stream_id = ${streamId}
+                  and ue.groups is not null
+                  and ue.groups ->> ${groups.groupType} = ${groups.groupKey}
+              )`,
             ]
           : []),
       ) ?? sql`true`;

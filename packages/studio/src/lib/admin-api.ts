@@ -19,8 +19,122 @@ export type OverviewMetrics = {
   unsubscribeRate: number;
 };
 
-export function getOverview() {
-  return api.get<OverviewMetrics>("/v1/admin/metrics/overview");
+export function getOverview(streamId?: string | null) {
+  return api.get<OverviewMetrics>("/v1/admin/metrics/overview", {
+    query: streamId ? { streamId } : undefined,
+  });
+}
+
+// --- Streams (multi-app portfolio) ---------------------------------------
+
+export type StreamKind = "web" | "mobile" | "backend" | "webhook";
+export type StreamHealth = "live" | "quiet" | "idle" | "waiting";
+
+export type StreamBadge = {
+  id: string;
+  slug: string;
+  name: string;
+  color: string;
+};
+
+export type StreamItem = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  kind: StreamKind;
+  origins: string[];
+  color: string;
+  lastEventAt: string | null;
+  archivedAt: string | null;
+  health: StreamHealth;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StreamOverviewItem = StreamItem & {
+  events24h: number;
+  events7d: number;
+  activeContacts24h: number;
+  activeContacts7d: number;
+  keyCount: number;
+};
+
+export type PortfolioOverview = {
+  totals: {
+    streams: number;
+    liveStreams: number;
+    events24h: number;
+    events7d: number;
+    activeContacts24h: number;
+    activeContacts7d: number;
+  };
+  streams: StreamOverviewItem[];
+};
+
+export type MintedStreamKey = {
+  id: string;
+  name: string;
+  key: string;
+  keyPrefix: string;
+  streamId: string;
+  publishable: boolean;
+  allowedOrigins: string[] | null;
+  createdAt: string;
+};
+
+export function listStreams(includeArchived = false) {
+  return api.get<{ streams: StreamItem[] }>("/v1/admin/streams", {
+    query: includeArchived ? { includeArchived: "true" } : undefined,
+  });
+}
+
+export function getStreamsOverview() {
+  return api.get<PortfolioOverview>("/v1/admin/streams/overview");
+}
+
+export function createStream(body: {
+  name: string;
+  slug: string;
+  description?: string | null;
+  kind?: StreamKind;
+  origins?: string[];
+  color?: string;
+}) {
+  return api.post<{ stream: StreamItem }>("/v1/admin/streams", { json: body });
+}
+
+export function updateStream(
+  id: string,
+  body: {
+    name?: string;
+    slug?: string;
+    description?: string | null;
+    kind?: StreamKind;
+    origins?: string[];
+    color?: string;
+  },
+) {
+  return api.patch<{ stream: StreamItem }>(
+    `/v1/admin/streams/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function archiveStream(id: string) {
+  return api.delete<{ archived: boolean; stream: StreamItem }>(
+    `/v1/admin/streams/${encodeURIComponent(id)}`,
+  );
+}
+
+export function mintStreamKey(
+  id: string,
+  body: { name?: string; publishable?: boolean } = {},
+) {
+  return api.post<MintedStreamKey>(
+    `/v1/admin/streams/${encodeURIComponent(id)}/key`,
+    { json: body },
+  );
 }
 
 // --- Dev: open a source file in the local editor -------------------------
@@ -896,6 +1010,7 @@ export type GroupListFilters = {
   search?: string;
   sort?: GroupSort;
   order?: "asc" | "desc";
+  streamId?: string;
 };
 
 export function listGroups(filters: GroupListFilters = {}) {
@@ -913,6 +1028,7 @@ export function listGroups(filters: GroupListFilters = {}) {
       search: filters.search || undefined,
       sort: filters.sort,
       order: filters.order,
+      streamId: filters.streamId || undefined,
     },
   });
 }
@@ -1219,6 +1335,7 @@ export type ContactListFilters = {
   /** Required when orderBy=property. Server-validated `[A-Za-z0-9_.-]{1,64}`. */
   orderProperty?: string;
   orderDir?: "asc" | "desc";
+  streamId?: string;
 };
 
 export function listContacts(filters: ContactListFilters = {}) {
@@ -1237,6 +1354,7 @@ export function listContacts(filters: ContactListFilters = {}) {
       orderBy: filters.orderBy,
       orderProperty: filters.orderProperty,
       orderDir: filters.orderDir,
+      streamId: filters.streamId || undefined,
     },
   });
 }
@@ -1400,6 +1518,7 @@ export type ApiKey = {
   name: string;
   keyPrefix: string;
   scopes: string[];
+  streamId?: string | null;
   createdBy: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -1515,6 +1634,7 @@ export function ingestEvent(body: {
   userId: string;
   userEmail?: string;
   properties?: Record<string, unknown>;
+  streamId?: string | null;
 }) {
   return api.post<IngestResult>("/v1/admin/events", {
     json: {
@@ -1522,6 +1642,7 @@ export function ingestEvent(body: {
       userId: body.userId,
       userEmail: body.userEmail,
       properties: body.properties ?? {},
+      ...(body.streamId ? { streamId: body.streamId } : {}),
     },
   });
 }
@@ -1537,6 +1658,9 @@ export type EventListItem = {
   occurredAt: string;
   /** Where the event entered the pipeline ("posthog", "api", "studio", …). */
   source: string | null;
+  /** Owning stream id + badge metadata (PRD 18). */
+  streamId?: string | null;
+  stream?: StreamBadge | null;
   /** The person this event is from (matched live contact), or null. */
   userEmail: string | null;
   /** The matched contact's id (uuid) — pass to getContact / ContactDetailDrawer. */
@@ -1549,6 +1673,7 @@ export type EventListFilters = {
   userId?: string;
   event?: string;
   source?: string;
+  streamId?: string;
   from?: string;
   to?: string;
 };
@@ -2439,7 +2564,10 @@ export function getTargetingCount(
 // --- Query keys ----------------------------------------------------------
 
 export const qk = {
-  overview: ["overview"] as const,
+  overview: (streamId?: string | null) =>
+    ["overview", streamId ?? "all"] as const,
+  streams: ["streams"] as const,
+  streamsOverview: ["streams-overview"] as const,
   emails: (filters: EmailListFilters) => ["emails", filters] as const,
   email: (id: string) => ["email", id] as const,
   events: (filters: EventListFilters) => ["events", filters] as const,

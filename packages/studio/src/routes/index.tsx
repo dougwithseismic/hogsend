@@ -28,6 +28,7 @@ import { ReferralsView } from "@/views/referrals-view";
 import { SendsView } from "@/views/sends-view";
 import { SettingsView } from "@/views/settings-view";
 import { SetupView } from "@/views/setup-view";
+import { StreamsView } from "@/views/streams-view";
 import { SuppressionsView } from "@/views/suppressions-view";
 import { TemplatesView } from "@/views/templates-view";
 
@@ -39,6 +40,12 @@ const overviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   component: OverviewView,
+});
+
+const streamsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/streams",
+  component: StreamsView,
 });
 
 const impactRoute = createRoute({
@@ -235,6 +242,7 @@ const settingsRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   overviewRoute,
+  streamsRoute,
   impactRoute,
   eventsRoute,
   sendsRoute,

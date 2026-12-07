@@ -7,6 +7,7 @@ import {
   PageHeader,
   TableSkeleton,
 } from "@/components/states";
+import { useStreamScope } from "@/components/streams/stream-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -47,6 +48,7 @@ export function ContactsView({
   const [scoreProperty, setScoreProperty] = useState("");
   const [scoreDir, setScoreDir] = useState<"asc" | "desc">("desc");
   const [selectedId, setSelectedId] = useState<string | null>(initialContactId);
+  const { selectedStreamId } = useStreamScope();
 
   // The deployment's configured pipeline ladder drives the stage options.
   const statsQuery = useQuery({
@@ -77,6 +79,7 @@ export function ContactsView({
     identity,
     minRevenue,
     dealStage: dealStage || undefined,
+    streamId: selectedStreamId ?? undefined,
     // With no score property set, no ordering params are sent — the server
     // behaves exactly as before (lastSeenAt desc).
     ...(scoreProperty

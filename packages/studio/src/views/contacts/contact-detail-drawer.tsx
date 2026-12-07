@@ -5,6 +5,7 @@ import { useState } from "react";
 import { PropertyTable } from "@/components/property-table";
 import { ErrorState } from "@/components/states";
 import { StatusBadge } from "@/components/status-badge";
+import { StreamBadgePill } from "@/components/streams/stream-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -40,14 +41,31 @@ function TimelineItem({ entry }: { entry: TimelineEntry }) {
       : entry.type === "journey"
         ? `${String(data.journeyId ?? "journey")} · ${String(data.status ?? "")}`
         : String(data.subject ?? data.templateKey ?? "email");
+  const streamBadge =
+    entry.type === "event" &&
+    data.stream &&
+    typeof data.stream === "object" &&
+    "id" in data.stream &&
+    "name" in data.stream &&
+    "color" in data.stream &&
+    "slug" in data.stream
+      ? (data.stream as {
+          id: string;
+          slug: string;
+          name: string;
+          color: string;
+        })
+      : null;
+
   return (
     <li className="flex gap-3">
       <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-hairline-faint bg-white/[0.04]">
         <Icon className="h-3.5 w-3.5 text-white/50" strokeWidth={1.5} />
       </span>
       <div className="min-w-0 flex-1 pb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <p className="truncate text-sm font-medium text-white">{title}</p>
+          {streamBadge ? <StreamBadgePill stream={streamBadge} /> : null}
           {entry.type === "email" && data.status ? (
             <StatusBadge status={String(data.status)} />
           ) : null}

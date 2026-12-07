@@ -7,6 +7,7 @@ import {
 import { ingestEvent } from "../../lib/ingestion.js";
 import { applyListMembership } from "../../lib/preferences.js";
 import { errorSchema } from "../../lib/schemas.js";
+import { resolveStreamForIngest } from "../../lib/streams.js";
 import { gatePublishableIdentity, listMembershipError } from "../_shared.js";
 
 const eventRequestSchema = z.object({
@@ -48,6 +49,10 @@ const eventRequestSchema = z.object({
   // unless it presents a server-minted `userToken` proving the claimed `userId`.
   // Ignored on the secret-key path (which uses `requireIdentity`).
   userToken: z.string().optional(),
+  // PRD 18 — optional Stream slug or UUID tagging which app/site emitted this
+  // event. Overrides a stream-bound API key when supplied; otherwise falls back
+  // to the key's bound streamId, then Origin-header matching.
+  stream: z.string().min(1).max(64).optional(),
 });
 
 const suspendedSchema = z.object({
@@ -146,6 +151,14 @@ export const eventsRouter = new OpenAPIHono<AppEnv>().openapi(
     // The `Idempotency-Key` header wins over the body field (§2.5).
     const headerKey = c.req.header("idempotency-key");
     const idempotencyKey = headerKey ?? body.idempotencyKey;
+
+    // PRD 18 — resolve owning stream without extra DB work on the hot path.
+    const streamId = await resolveStreamForIngest({
+      db,
+      streamSlug: body.stream ?? c.req.header("x-hogsend-stream") ?? null,
+      apiKeyStreamId: c.get("apiKey")?.streamId ?? null,
+      origin: c.req.header("origin") ?? null,
+    });
 
     // D1 — a contact is minted by IDENTITY, not by observation. A publishable
     // (pk_) browser write that asserts nothing is pure traffic: it still stores
@@ -271,6 +284,7 @@ export const eventsRouter = new OpenAPIHono<AppEnv>().openapi(
           // is the server-side data plane. "inapp" still fans out to PostHog
           // (the loop-guard only special-cases "posthog").
           source: c.get("publishable") === true ? "inapp" : "api",
+          streamId,
         },
       });
     } catch (err) {

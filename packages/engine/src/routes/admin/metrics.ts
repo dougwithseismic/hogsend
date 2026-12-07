@@ -27,6 +27,11 @@ const overviewRoute = createRoute({
   path: "/overview",
   tags: ["Admin — Metrics"],
   summary: "System-wide overview metrics",
+  request: {
+    query: z.object({
+      streamId: z.string().uuid().optional(),
+    }),
+  },
   responses: {
     200: {
       content: {
@@ -293,11 +298,26 @@ const bucketTrendRoute = createRoute({
 export const metricsRouter = new OpenAPIHono<AppEnv>()
   .openapi(overviewRoute, async (c) => {
     const { db } = c.get("container");
+    const { streamId } = c.req.valid("query");
 
     const now = new Date();
     const h24 = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const d7 = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const d30 = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    const contactsWhere = streamId
+      ? and(
+          isNull(contacts.deletedAt),
+          sql`exists (
+            select 1 from user_events ue
+            where ue.stream_id = ${streamId}
+              and (
+                ue.contact_id = ${contacts.id}
+                or (ue.contact_id is null and ue.user_id = coalesce(${contacts.externalId}, ${contacts.anonymousId}, ${contacts.id}::text))
+              )
+          )`,
+        )
+      : isNull(contacts.deletedAt);
 
     const [
       contactsTotal,
@@ -314,7 +334,7 @@ export const metricsRouter = new OpenAPIHono<AppEnv>()
       db
         .select({ count: count() })
         .from(contacts)
-        .where(isNull(contacts.deletedAt))
+        .where(contactsWhere)
         .then((r) => r[0]?.count ?? 0),
       db
         .select({ count: count() })

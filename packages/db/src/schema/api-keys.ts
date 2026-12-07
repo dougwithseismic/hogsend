@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   index,
   jsonb,
@@ -13,6 +14,11 @@ export const apiKeys = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     organizationId: text("organization_id"),
+    // PRD 18 — optional binding to a Stream. When set, every event accepted on
+    // this key is automatically stamped with `stream_id` (0 extra DB queries on
+    // the hot ingest path because the key row is cached). NULL = global /
+    // universal key.
+    streamId: uuid("stream_id"),
     name: text("name").notNull(),
     keyPrefix: text("key_prefix").notNull(),
     keyHash: text("key_hash").notNull().unique(),
@@ -32,5 +38,8 @@ export const apiKeys = pgTable(
   (table) => [
     index("api_keys_key_hash_idx").on(table.keyHash),
     index("api_keys_revoked_at_idx").on(table.revokedAt),
+    index("api_keys_stream_id_idx")
+      .on(table.streamId)
+      .where(sql`stream_id IS NOT NULL`),
   ],
 );

@@ -20,6 +20,16 @@ import {
   listEventNameVocabulary,
 } from "../../lib/event-names.js";
 import { ingestEvent } from "../../lib/ingestion.js";
+import { getStreamBadgeMap, type StreamBadge } from "../../lib/streams.js";
+
+const streamBadgeSchema = z
+  .object({
+    id: z.string(),
+    slug: z.string(),
+    name: z.string(),
+    color: z.string(),
+  })
+  .nullable();
 
 const eventSchema = z.object({
   id: z.string(),
@@ -29,6 +39,9 @@ const eventSchema = z.object({
   occurredAt: z.string(),
   // Where the event entered the pipeline ("posthog", "api", "studio", …).
   source: z.string().nullable(),
+  // PRD 18 — owning Stream id + hydrated badge metadata.
+  streamId: z.string().nullable(),
+  stream: streamBadgeSchema,
   // Resolved from the event's owning contact (`user_events.contact_id`) when
   // that contact is still live — shows WHO an event is from.
   userEmail: z.string().nullable(),
@@ -43,8 +56,9 @@ type JoinedEvent = {
   contact: { id: string; email: string | null } | null;
 };
 
-function serializeEvent(row: JoinedEvent) {
+function serializeEvent(row: JoinedEvent, streamMap: Map<string, StreamBadge>) {
   const e = row.event;
+  const streamId = e.streamId ?? null;
   return {
     id: e.id,
     userId: e.userId,
@@ -52,6 +66,8 @@ function serializeEvent(row: JoinedEvent) {
     properties: (e.properties ?? null) as Record<string, unknown> | null,
     occurredAt: e.occurredAt.toISOString(),
     source: e.source ?? null,
+    streamId,
+    stream: streamId ? (streamMap.get(streamId) ?? null) : null,
     userEmail: row.contact?.email ?? null,
     contactId: row.contact?.id ?? null,
   };
@@ -86,6 +102,7 @@ const listRoute = createRoute({
       userId: z.string().optional(),
       event: z.string().optional(),
       source: z.string().optional(),
+      streamId: z.string().uuid().optional(),
       from: z.string().datetime().optional(),
       to: z.string().datetime().optional(),
     }),
@@ -244,6 +261,7 @@ const ingestRoute = createRoute({
             userId: z.string().optional(),
             userEmail: z.string().optional(),
             properties: z.record(z.string(), z.unknown()).optional(),
+            streamId: z.string().uuid().optional(),
           }),
         },
       },
@@ -267,7 +285,8 @@ const ingestRoute = createRoute({
 export const eventsRouter = new OpenAPIHono<AppEnv>()
   .openapi(ingestRoute, async (c) => {
     const { db, registry, hatchet, logger } = c.get("container");
-    const { event, userId, userEmail, properties } = c.req.valid("json");
+    const { event, userId, userEmail, properties, streamId } =
+      c.req.valid("json");
 
     const result = await ingestEvent({
       db,
@@ -281,6 +300,7 @@ export const eventsRouter = new OpenAPIHono<AppEnv>()
         eventProperties: properties ?? {},
         // The Studio Debug panel ("Fire event").
         source: "studio",
+        streamId: streamId ?? null,
       },
     });
 
@@ -288,7 +308,7 @@ export const eventsRouter = new OpenAPIHono<AppEnv>()
   })
   .openapi(listRoute, async (c) => {
     const { db } = c.get("container");
-    const { limit, offset, userId, event, source, from, to } =
+    const { limit, offset, userId, event, source, streamId, from, to } =
       c.req.valid("query");
 
     const conditions = [];
@@ -304,6 +324,7 @@ export const eventsRouter = new OpenAPIHono<AppEnv>()
     }
     if (event) conditions.push(eq(userEvents.event, event));
     if (source) conditions.push(eq(userEvents.source, source));
+    if (streamId) conditions.push(eq(userEvents.streamId, streamId));
     if (from) conditions.push(gte(userEvents.occurredAt, new Date(from)));
     if (to) conditions.push(lte(userEvents.occurredAt, new Date(to)));
 
@@ -324,9 +345,14 @@ export const eventsRouter = new OpenAPIHono<AppEnv>()
       db.select({ count: count() }).from(userEvents).where(where),
     ]);
 
+    const streamMap = await getStreamBadgeMap(
+      db,
+      rows.map((r) => r.event.streamId),
+    );
+
     return c.json(
       {
-        events: rows.map(serializeEvent),
+        events: rows.map((r) => serializeEvent(r, streamMap)),
         total: totalRows[0]?.count ?? 0,
         limit,
         offset,
@@ -430,5 +456,7 @@ export const eventsRouter = new OpenAPIHono<AppEnv>()
       return c.json({ error: "Event not found" }, 404);
     }
 
-    return c.json({ event: serializeEvent(row) }, 200);
+    const streamMap = await getStreamBadgeMap(db, [row.event.streamId]);
+
+    return c.json({ event: serializeEvent(row, streamMap) }, 200);
   });
