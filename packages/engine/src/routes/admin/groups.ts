@@ -16,15 +16,23 @@ import {
 } from "drizzle-orm";
 import type { AppEnv } from "../../app.js";
 import type { FxRatesToBase } from "../../lib/fx.js";
+import {
+  addGroupMember,
+  GroupContactNotFoundError,
+  getGroup,
+  identifyGroup,
+  removeGroupMember,
+} from "../../lib/groups.js";
 import type { Logger } from "../../lib/logger.js";
+import { emitOutbound } from "../../lib/outbound.js";
 import { trustedValuedEventFilter } from "../../lib/revenue.js";
 
 /**
- * Read-only admin surface over the sovereign group model — the endpoints the
- * Studio OBSERVE view consumes. Groups are pure DB rows (`groups` /
- * `group_memberships`), so unlike buckets there is no registry: every query hits
- * the tables directly. All dates serialize to ISO strings; the router inherits
- * the admin router's `requireAdmin` guard, so it never re-auths here.
+ * Admin CRUD surface over the sovereign group model — the endpoints Hogsend
+ * Studio consumes. Groups are pure DB rows (`groups` / `group_memberships`), so
+ * unlike buckets there is no registry: every query hits the tables directly.
+ * All dates serialize to ISO strings; the router inherits the admin router's
+ * `requireAdmin` + `auditMiddleware` guards, so it never re-auths here.
  */
 
 const groupSchema = z.object({
@@ -62,6 +70,14 @@ const memberSchema = z.object({
   contactId: z.string(),
   email: z.string().nullable(),
   externalId: z.string().nullable(),
+  role: z.string().nullable(),
+  joinedAt: z.string(),
+});
+
+const membershipSchema = z.object({
+  id: z.string(),
+  groupId: z.string(),
+  contactId: z.string(),
   role: z.string().nullable(),
   joinedAt: z.string(),
 });
@@ -662,11 +678,192 @@ const listMembersRoute = createRoute({
   },
 });
 
+const createGroupRoute = createRoute({
+  method: "post",
+  path: "/",
+  tags: ["Admin — Groups"],
+  summary: "Create or update a group",
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            groupType: z.string().min(1),
+            groupKey: z.string().min(1),
+            displayName: z.string().optional(),
+            properties: z.record(z.string(), z.unknown()).optional(),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    201: {
+      content: {
+        "application/json": {
+          schema: z.object({ group: groupSchema }),
+        },
+      },
+      description: "Group created or upserted",
+    },
+  },
+});
+
+const updateGroupRoute = createRoute({
+  method: "patch",
+  path: "/{groupType}/{groupKey}",
+  tags: ["Admin — Groups"],
+  summary: "Update a group",
+  request: {
+    params: z.object({
+      groupType: z.string().min(1),
+      groupKey: z.string().min(1),
+    }),
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            displayName: z.string().nullable().optional(),
+            properties: z.record(z.string(), z.unknown()).optional(),
+            replaceProperties: z.boolean().optional(),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: z.object({ group: groupSchema }),
+        },
+      },
+      description: "Group updated",
+    },
+    404: {
+      content: { "application/json": { schema: errorSchema } },
+      description: "Group not found",
+    },
+  },
+});
+
+const deleteGroupRoute = createRoute({
+  method: "delete",
+  path: "/{groupType}/{groupKey}",
+  tags: ["Admin — Groups"],
+  summary: "Delete a group",
+  request: {
+    params: z.object({
+      groupType: z.string().min(1),
+      groupKey: z.string().min(1),
+    }),
+  },
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: z.object({ deleted: z.boolean() }),
+        },
+      },
+      description: "Group soft-deleted",
+    },
+    404: {
+      content: { "application/json": { schema: errorSchema } },
+      description: "Group not found",
+    },
+  },
+});
+
+const addMemberRoute = createRoute({
+  method: "post",
+  path: "/{groupType}/{groupKey}/members",
+  tags: ["Admin — Groups"],
+  summary: "Add a contact member to a group",
+  request: {
+    params: z.object({
+      groupType: z.string().min(1),
+      groupKey: z.string().min(1),
+    }),
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            contactId: z.string().uuid(),
+            role: z.string().optional(),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    201: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            membership: membershipSchema,
+            created: z.boolean(),
+          }),
+        },
+      },
+      description: "Member added to group",
+    },
+    404: {
+      content: { "application/json": { schema: errorSchema } },
+      description: "Group or contact not found",
+    },
+  },
+});
+
+const removeMemberRoute = createRoute({
+  method: "delete",
+  path: "/{groupType}/{groupKey}/members/{contactId}",
+  tags: ["Admin — Groups"],
+  summary: "Remove a contact member from a group",
+  request: {
+    params: z.object({
+      groupType: z.string().min(1),
+      groupKey: z.string().min(1),
+      contactId: z.string().uuid(),
+    }),
+  },
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: z.object({ removed: z.boolean() }),
+        },
+      },
+      description: "Member removal result",
+    },
+    404: {
+      content: { "application/json": { schema: errorSchema } },
+      description: "Group not found",
+    },
+  },
+});
+
 // --- Handlers ---
 
 /** The `fx` response block: non-null exactly when the lens served rates. */
 function fxResponseOf(sheet: FxRatesToBase | null) {
   return sheet ? { baseCurrency: sheet.baseCurrency, asOf: sheet.asOf } : null;
+}
+
+async function serializeSingleGroup(
+  db: Database,
+  row: GroupRowLike,
+  rates: Record<string, number> | null,
+) {
+  const [countMap, revenueMap] = await Promise.all([
+    memberCountsForPage(db, [row.id]),
+    revenueForPage(db, [row]),
+  ]);
+  return serializeGroup(
+    row,
+    countMap.get(row.id) ?? 0,
+    revenueMap.get(naturalKey(row.groupType, row.groupKey)) ?? [],
+    rates,
+  );
 }
 
 export const groupsRouter = new OpenAPIHono<AppEnv>()
@@ -730,6 +927,48 @@ export const groupsRouter = new OpenAPIHono<AppEnv>()
       },
       200,
     );
+  })
+  .openapi(createGroupRoute, async (c) => {
+    const container = c.get("container");
+    const { db, analytics, hatchet, logger } = container;
+    const body = c.req.valid("json");
+
+    const { group } = await identifyGroup({
+      db,
+      groupType: body.groupType,
+      groupKey: body.groupKey,
+      displayName: body.displayName,
+      properties: body.properties,
+      analytics,
+      logger,
+    });
+
+    const fxSheet = await container.fx.getRatesToBase();
+    const serialized = await serializeSingleGroup(
+      db,
+      group,
+      fxSheet?.rates ?? null,
+    );
+
+    void emitOutbound({
+      db,
+      hatchet,
+      logger,
+      event: "group.identified",
+      payload: {
+        id: group.id,
+        groupType: group.groupType,
+        groupKey: group.groupKey,
+        displayName: group.displayName,
+        properties: group.properties,
+        firstSeenAt: group.firstSeenAt.toISOString(),
+        lastSeenAt: group.lastSeenAt.toISOString(),
+        createdAt: group.createdAt.toISOString(),
+        updatedAt: group.updatedAt.toISOString(),
+      },
+    }).catch(logger.warn);
+
+    return c.json({ group: serialized }, 201);
   })
   // Registered before the `/{groupType}/{groupKey}` param route so the
   // literal "types" isn't captured as a groupType.
@@ -802,6 +1041,91 @@ export const groupsRouter = new OpenAPIHono<AppEnv>()
       },
       200,
     );
+  })
+  .openapi(addMemberRoute, async (c) => {
+    const { db, hatchet, logger } = c.get("container");
+    const { groupType, groupKey } = c.req.valid("param");
+    const { contactId, role } = c.req.valid("json");
+
+    const { group } = await getGroup({ db, groupType, groupKey });
+    if (!group) {
+      return c.json({ error: "Group not found" }, 404);
+    }
+
+    let result: Awaited<ReturnType<typeof addGroupMember>>;
+    try {
+      result = await addGroupMember({
+        db,
+        groupType,
+        groupKey,
+        contactId,
+        role,
+      });
+    } catch (err) {
+      if (err instanceof GroupContactNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      throw err;
+    }
+
+    const { membership, created } = result;
+    if (created) {
+      void emitOutbound({
+        db,
+        hatchet,
+        logger,
+        event: "group.member_added",
+        payload: {
+          groupType,
+          groupKey,
+          groupId: membership.groupId,
+          contactId: membership.contactId,
+          role: membership.role,
+        },
+      }).catch(logger.warn);
+    }
+
+    return c.json(
+      {
+        membership: {
+          id: membership.id,
+          groupId: membership.groupId,
+          contactId: membership.contactId,
+          role: membership.role,
+          joinedAt: membership.joinedAt.toISOString(),
+        },
+        created,
+      },
+      201,
+    );
+  })
+  .openapi(removeMemberRoute, async (c) => {
+    const { db, hatchet, logger } = c.get("container");
+    const { groupType, groupKey, contactId } = c.req.valid("param");
+
+    const { group } = await getGroup({ db, groupType, groupKey });
+    if (!group) {
+      return c.json({ error: "Group not found" }, 404);
+    }
+
+    const { removed } = await removeGroupMember({
+      db,
+      groupType,
+      groupKey,
+      contactId,
+    });
+
+    if (removed) {
+      void emitOutbound({
+        db,
+        hatchet,
+        logger,
+        event: "group.member_removed",
+        payload: { groupType, groupKey, groupId: group.id, contactId },
+      }).catch(logger.warn);
+    }
+
+    return c.json({ removed }, 200);
   })
   .openapi(getRoute, async (c) => {
     const container = c.get("container");
@@ -913,4 +1237,92 @@ export const groupsRouter = new OpenAPIHono<AppEnv>()
       },
       200,
     );
+  })
+  .openapi(updateGroupRoute, async (c) => {
+    const container = c.get("container");
+    const { db, analytics, logger } = container;
+    const { groupType, groupKey } = c.req.valid("param");
+    const body = c.req.valid("json");
+
+    const { group: existing } = await getGroup({ db, groupType, groupKey });
+    if (!existing) {
+      return c.json({ error: "Group not found" }, 404);
+    }
+
+    const now = new Date();
+    const updateSet: Record<string, unknown> = {
+      updatedAt: now,
+    };
+
+    if (body.displayName !== undefined) {
+      updateSet.displayName = body.displayName === "" ? null : body.displayName;
+    }
+
+    if (body.properties !== undefined) {
+      if (body.replaceProperties) {
+        const cleaned: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(body.properties)) {
+          if (v !== null && v !== undefined) cleaned[k] = v;
+        }
+        updateSet.properties = cleaned;
+      } else {
+        updateSet.properties = sql`jsonb_strip_nulls(coalesce(${groups.properties}, '{}'::jsonb) || ${JSON.stringify(body.properties)}::jsonb)`;
+      }
+    }
+
+    const [updated] = await db
+      .update(groups)
+      .set(updateSet)
+      .where(eq(groups.id, existing.id))
+      .returning();
+
+    if (!updated) {
+      return c.json({ error: "Group not found" }, 404);
+    }
+
+    if (
+      body.properties !== undefined &&
+      analytics?.capabilities.groups &&
+      analytics.groupIdentify
+    ) {
+      try {
+        analytics.groupIdentify({
+          groupType,
+          groupKey,
+          properties: (updated.properties ?? {}) as Record<string, unknown>,
+        });
+      } catch (err) {
+        logger.debug("groupIdentify failed (non-fatal)", {
+          err,
+          groupType,
+          groupKey,
+        });
+      }
+    }
+
+    const fxSheet = await container.fx.getRatesToBase();
+    const serialized = await serializeSingleGroup(
+      db,
+      updated,
+      fxSheet?.rates ?? null,
+    );
+
+    return c.json({ group: serialized }, 200);
+  })
+  .openapi(deleteGroupRoute, async (c) => {
+    const { db } = c.get("container");
+    const { groupType, groupKey } = c.req.valid("param");
+
+    const { group: existing } = await getGroup({ db, groupType, groupKey });
+    if (!existing) {
+      return c.json({ error: "Group not found" }, 404);
+    }
+
+    const now = new Date();
+    await db
+      .update(groups)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(eq(groups.id, existing.id));
+
+    return c.json({ deleted: true }, 200);
   });

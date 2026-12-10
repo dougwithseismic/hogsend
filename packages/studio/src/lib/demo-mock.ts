@@ -2240,8 +2240,117 @@ export async function handleDemoRequest<T>(
     return report as T;
   }
 
+  // Identity merge
+  if (clean === "/v1/admin/identity/merge" && m === "POST") {
+    const payload = (body ?? {}) as {
+      primaryContactId?: string;
+      duplicateContactId?: string;
+    };
+    const primary = state.contacts.find(
+      (c) => c.id === payload.primaryContactId,
+    );
+    const duplicate = state.contacts.find(
+      (c) => c.id === payload.duplicateContactId,
+    );
+    if (!primary || !duplicate || primary.id === duplicate.id) {
+      throw Object.assign(new Error("Invalid merge contacts"), { status: 400 });
+    }
+    const now = new Date().toISOString();
+    primary.email = primary.email ?? duplicate.email;
+    primary.externalId = primary.externalId ?? duplicate.externalId;
+    primary.properties = {
+      ...duplicate.properties,
+      ...primary.properties,
+    };
+    primary.updatedAt = now;
+    primary.lastSeenAt = now;
+    // Transfer group memberships from duplicate to primary
+    for (const g of state.groups) {
+      const dupIdx = g.recentMembers.findIndex(
+        (mem) => mem.contactId === duplicate.id,
+      );
+      if (dupIdx !== -1) {
+        const [dupMember] = g.recentMembers.splice(dupIdx, 1);
+        const alreadyIn = g.recentMembers.some(
+          (mem) => mem.contactId === primary.id,
+        );
+        if (alreadyIn) {
+          g.memberCount = Math.max(0, g.memberCount - 1);
+        } else if (dupMember) {
+          g.recentMembers.unshift({
+            contactId: primary.id,
+            email: primary.email,
+            externalId: primary.externalId,
+            role: dupMember.role,
+            joinedAt: dupMember.joinedAt,
+          });
+        }
+      }
+    }
+    state.contacts = state.contacts.filter((c) => c.id !== duplicate.id);
+    state.preferences.delete(duplicate.id);
+    return { contact: primary, merged: true } as T;
+  }
+
   // Contacts
   if (clean === "/v1/admin/contacts") {
+    if (m === "POST") {
+      const payload = (body ?? {}) as {
+        email?: string;
+        externalId?: string;
+        properties?: Record<string, unknown>;
+      };
+      const email = payload.email?.trim().toLowerCase() || null;
+      const externalId = payload.externalId?.trim() || null;
+      if (!email && !externalId) {
+        throw Object.assign(
+          new Error("Provide at least one of externalId or email"),
+          { status: 400 },
+        );
+      }
+      const now = new Date().toISOString();
+      const applyProps = (
+        base: Record<string, unknown>,
+        patch?: Record<string, unknown>,
+      ) => {
+        const next: Record<string, unknown> = { ...base };
+        for (const [k, v] of Object.entries(patch ?? {})) {
+          if (v === null || v === undefined) delete next[k];
+          else next[k] = v;
+        }
+        return next;
+      };
+      const existing = state.contacts.find(
+        (c) =>
+          (externalId && c.externalId === externalId) ||
+          (email && c.email?.toLowerCase() === email),
+      );
+      if (existing) {
+        if (email && !existing.email) existing.email = email;
+        if (externalId && !existing.externalId)
+          existing.externalId = externalId;
+        existing.properties = applyProps(
+          existing.properties,
+          payload.properties,
+        );
+        existing.lastSeenAt = now;
+        existing.updatedAt = now;
+        return { contact: existing } as T;
+      }
+      const created: Contact = {
+        id: `cnt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        externalId,
+        email,
+        properties: applyProps({}, payload.properties),
+        firstSeenAt: now,
+        lastSeenAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.contacts.unshift(created);
+      return { contact: created } as T;
+    }
+
     let list = [...state.contacts];
     if (query?.search) {
       const q = String(query.search).toLowerCase();
@@ -2357,7 +2466,74 @@ export async function handleDemoRequest<T>(
   const contactMatch = clean.match(/^\/v1\/admin\/contacts\/([^/]+)$/);
   if (contactMatch) {
     const id = decodeURIComponent(contactMatch[1]!);
-    const c = state.contacts.find((x) => x.id === id) ?? state.contacts[0]!;
+    const idx = state.contacts.findIndex(
+      (x) => x.id === id || x.externalId === id,
+    );
+    if (m === "PATCH") {
+      const c = idx !== -1 ? state.contacts[idx] : undefined;
+      if (!c) {
+        throw Object.assign(new Error("Contact not found"), { status: 404 });
+      }
+      const payload = (body ?? {}) as {
+        email?: string;
+        properties?: Record<string, unknown>;
+      };
+      if (payload.email !== undefined) {
+        c.email = payload.email.trim().toLowerCase() || null;
+      }
+      if (payload.properties) {
+        const next: Record<string, unknown> = { ...c.properties };
+        for (const [k, v] of Object.entries(payload.properties)) {
+          if (v === null || v === undefined) delete next[k];
+          else next[k] = v;
+        }
+        c.properties = next;
+      }
+      c.updatedAt = new Date().toISOString();
+      for (const g of state.groups) {
+        for (const mem of g.recentMembers) {
+          if (mem.contactId === c.id) {
+            mem.email = c.email;
+            mem.externalId = c.externalId;
+          }
+        }
+      }
+      return { contact: c } as T;
+    }
+    if (m === "DELETE") {
+      const c = idx !== -1 ? state.contacts[idx] : undefined;
+      if (!c) {
+        throw Object.assign(new Error("Contact not found"), { status: 404 });
+      }
+      state.contacts.splice(idx, 1);
+      state.preferences.delete(c.id);
+      for (const g of state.groups) {
+        const before = g.recentMembers.length;
+        g.recentMembers = g.recentMembers.filter(
+          (mem) => mem.contactId !== c.id,
+        );
+        if (g.recentMembers.length < before) {
+          g.memberCount = Math.max(0, g.memberCount - 1);
+        }
+      }
+      return { deleted: true } as T;
+    }
+    const c = (idx !== -1 ? state.contacts[idx] : state.contacts[0])!;
+    const memberships = state.groups
+      .flatMap((g) => {
+        const mem = g.recentMembers.find((x) => x.contactId === c.id);
+        if (!mem) return [];
+        return [
+          {
+            groupType: g.groupType,
+            groupKey: g.groupKey,
+            displayName: g.displayName,
+            role: mem.role,
+            joinedAt: mem.joinedAt,
+          },
+        ];
+      })
+      .sort((a, b) => a.groupType.localeCompare(b.groupType));
     return {
       contact: c,
       preferences: state.preferences.get(c.id) ?? null,
@@ -2365,15 +2541,7 @@ export async function handleDemoRequest<T>(
         totals: [{ currency: "USD", total: 1788, count: 6 }],
         lastValuedAt: isoAgo(14),
       },
-      groups: [
-        {
-          groupType: "company",
-          groupKey: "linearforge.dev",
-          displayName: "LinearForge",
-          role: "owner",
-          joinedAt: c.firstSeenAt,
-        },
-      ],
+      groups: memberships,
     } as T;
   }
 
@@ -2504,32 +2672,243 @@ export async function handleDemoRequest<T>(
 
   // Groups
   if (clean === "/v1/admin/groups/types") {
-    return {
-      types: [{ groupType: "company", count: state.groups.length }],
-    } as T;
+    const counts = new Map<string, number>();
+    for (const g of state.groups) {
+      counts.set(g.groupType, (counts.get(g.groupType) ?? 0) + 1);
+    }
+    const types = [...counts.entries()]
+      .map(([groupType, count]) => ({ groupType, count }))
+      .sort(
+        (a, b) => b.count - a.count || a.groupType.localeCompare(b.groupType),
+      );
+    return { types } as T;
   }
   if (clean === "/v1/admin/groups") {
+    if (m === "POST") {
+      const payload = (body ?? {}) as {
+        groupType?: string;
+        groupKey?: string;
+        displayName?: string;
+        properties?: Record<string, unknown>;
+      };
+      const groupType = payload.groupType?.trim();
+      const groupKey = payload.groupKey?.trim();
+      if (!groupType || !groupKey) {
+        throw Object.assign(new Error("groupType and groupKey are required"), {
+          status: 400,
+        });
+      }
+      const now = new Date().toISOString();
+      const existing = state.groups.find(
+        (g) => g.groupType === groupType && g.groupKey === groupKey,
+      );
+      if (existing) {
+        if (payload.displayName !== undefined) {
+          existing.displayName = payload.displayName.trim() || null;
+        }
+        if (payload.properties) {
+          existing.properties = {
+            ...existing.properties,
+            ...payload.properties,
+          };
+        }
+        existing.lastSeenAt = now;
+        return { group: existing } as T;
+      }
+      const created: AdminGroupDetail = {
+        id: `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        groupType,
+        groupKey,
+        displayName: payload.displayName?.trim() || null,
+        properties: { ...(payload.properties ?? {}) },
+        memberCount: 0,
+        revenueTotals: [],
+        revenueBase: 0,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        recentMembers: [],
+        recentEvents: [],
+      };
+      state.groups.unshift(created);
+      return { group: created } as T;
+    }
+
+    let list = [...state.groups];
+    if (query?.groupType) {
+      list = list.filter((g) => g.groupType === String(query.groupType));
+    }
+    if (query?.search) {
+      const q = String(query.search).toLowerCase();
+      list = list.filter(
+        (g) =>
+          g.groupKey.toLowerCase().includes(q) ||
+          (g.displayName ?? "").toLowerCase().includes(q),
+      );
+    }
+    const sort = String(query?.sort ?? "lastSeen");
+    const dir = query?.order === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      if (sort === "name") {
+        return (
+          (a.displayName || a.groupKey).localeCompare(
+            b.displayName || b.groupKey,
+          ) * dir
+        );
+      }
+      if (sort === "members") return (a.memberCount - b.memberCount) * dir;
+      if (sort === "revenue") {
+        const ra =
+          a.revenueBase ?? a.revenueTotals.reduce((acc, r) => acc + r.total, 0);
+        const rb =
+          b.revenueBase ?? b.revenueTotals.reduce((acc, r) => acc + r.total, 0);
+        return (ra - rb) * dir;
+      }
+      return a.lastSeenAt.localeCompare(b.lastSeenAt) * dir;
+    });
+    const limit = Number(query?.limit ?? 50);
+    const offset = Number(query?.offset ?? 0);
     return {
-      groups: state.groups,
-      total: state.groups.length,
-      limit: 50,
-      offset: 0,
+      groups: list.slice(offset, offset + limit),
+      total: list.length,
+      limit,
+      offset,
       fx: { baseCurrency: state.fxBase ?? "USD", asOf: dayIso(0) },
     } as T;
   }
+
+  const groupMemberDeleteMatch = clean.match(
+    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)\/members\/([^/]+)$/,
+  );
+  if (groupMemberDeleteMatch && m === "DELETE") {
+    const groupType = decodeURIComponent(groupMemberDeleteMatch[1]!);
+    const groupKey = decodeURIComponent(groupMemberDeleteMatch[2]!);
+    const contactId = decodeURIComponent(groupMemberDeleteMatch[3]!);
+    const g = state.groups.find(
+      (x) => x.groupType === groupType && x.groupKey === groupKey,
+    );
+    if (!g) {
+      throw Object.assign(new Error("Group not found"), { status: 404 });
+    }
+    const before = g.recentMembers.length;
+    g.recentMembers = g.recentMembers.filter(
+      (mem) => mem.contactId !== contactId,
+    );
+    const removed = g.recentMembers.length < before;
+    if (removed) {
+      g.memberCount = Math.max(0, g.memberCount - 1);
+    }
+    return { removed } as T;
+  }
+
+  const groupMembersMatch = clean.match(
+    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)\/members$/,
+  );
+  if (groupMembersMatch) {
+    const groupType = decodeURIComponent(groupMembersMatch[1]!);
+    const groupKey = decodeURIComponent(groupMembersMatch[2]!);
+    const g = state.groups.find(
+      (x) => x.groupType === groupType && x.groupKey === groupKey,
+    );
+    if (!g) {
+      throw Object.assign(new Error("Group not found"), { status: 404 });
+    }
+    if (m === "POST") {
+      const payload = (body ?? {}) as { contactId?: string; role?: string };
+      const contact = state.contacts.find((c) => c.id === payload.contactId);
+      if (!contact) {
+        throw Object.assign(new Error("Contact not found"), { status: 404 });
+      }
+      const existing = g.recentMembers.find(
+        (mem) => mem.contactId === contact.id,
+      );
+      if (existing) {
+        return {
+          membership: {
+            id: `gm_${g.id}_${contact.id}`,
+            groupId: g.id,
+            contactId: contact.id,
+            role: existing.role,
+            joinedAt: existing.joinedAt,
+          },
+          created: false,
+        } as T;
+      }
+      const now = new Date().toISOString();
+      const role = payload.role?.trim() || null;
+      g.recentMembers.unshift({
+        contactId: contact.id,
+        email: contact.email,
+        externalId: contact.externalId,
+        role,
+        joinedAt: now,
+      });
+      g.memberCount += 1;
+      return {
+        membership: {
+          id: `gm_${g.id}_${contact.id}`,
+          groupId: g.id,
+          contactId: contact.id,
+          role,
+          joinedAt: now,
+        },
+        created: true,
+      } as T;
+    }
+    return {
+      members: g.recentMembers,
+      total: g.recentMembers.length,
+      limit: Number(query?.limit ?? 50),
+      offset: Number(query?.offset ?? 0),
+    } as T;
+  }
+
   const groupDetailMatch = clean.match(
-    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)/,
+    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)$/,
   );
   if (groupDetailMatch) {
-    const key = decodeURIComponent(groupDetailMatch[2]!);
-    const g = state.groups.find((x) => x.groupKey === key) ?? state.groups[0]!;
-    if (clean.endsWith("/members")) {
-      return {
-        members: g.recentMembers,
-        total: g.recentMembers.length,
-        limit: 50,
-        offset: 0,
-      } as T;
+    const groupType = decodeURIComponent(groupDetailMatch[1]!);
+    const groupKey = decodeURIComponent(groupDetailMatch[2]!);
+    const idx = state.groups.findIndex(
+      (x) => x.groupType === groupType && x.groupKey === groupKey,
+    );
+    const g = idx !== -1 ? state.groups[idx] : undefined;
+    if (!g) {
+      throw Object.assign(new Error("Group not found"), { status: 404 });
+    }
+    if (m === "PATCH") {
+      const payload = (body ?? {}) as {
+        displayName?: string | null;
+        properties?: Record<string, unknown>;
+        replaceProperties?: boolean;
+      };
+      if (payload.displayName !== undefined) {
+        g.displayName =
+          payload.displayName === null
+            ? null
+            : payload.displayName.trim() || null;
+      }
+      if (payload.properties !== undefined) {
+        if (payload.replaceProperties) {
+          const next: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(payload.properties)) {
+            if (v !== null && v !== undefined) next[k] = v;
+          }
+          g.properties = next;
+        } else {
+          const next: Record<string, unknown> = { ...g.properties };
+          for (const [k, v] of Object.entries(payload.properties)) {
+            if (v === null || v === undefined) delete next[k];
+            else next[k] = v;
+          }
+          g.properties = next;
+        }
+      }
+      g.lastSeenAt = new Date().toISOString();
+      return { group: g } as T;
+    }
+    if (m === "DELETE") {
+      state.groups.splice(idx, 1);
+      return { deleted: true } as T;
     }
     return {
       group: g,

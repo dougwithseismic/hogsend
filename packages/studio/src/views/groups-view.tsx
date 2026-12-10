@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Columns3,
+  Plus,
   Search,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -46,6 +47,7 @@ import {
   truncate,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { GroupFormDrawer } from "./groups/group-form-drawer";
 
 const PAGE_SIZE = 25;
 
@@ -264,6 +266,7 @@ export function GroupsView() {
   const [order, setOrder] = useState<"asc" | "desc">("desc");
   const [offset, setOffset] = useState(0);
   const [visible, setVisible] = useState<Set<string>>(loadVisibleColumns);
+  const [createOpen, setCreateOpen] = useState(false);
 
   // Debounce the search box so we don't fire a request per keystroke; a new
   // search starts at page one.
@@ -389,7 +392,13 @@ export function GroupsView() {
     <div className="space-y-6">
       <PageHeader
         title="Groups"
-        description="Account-, team-, and company-level records tracked from events and memberships — observe only, authoring stays in the data plane."
+        description="Account-, team-, and company-level records tracked from events, memberships, and Studio edits."
+        action={
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4" />
+            New Group
+          </Button>
+        }
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -565,6 +574,11 @@ export function GroupsView() {
           </div>
         </div>
       ) : null}
+      <GroupFormDrawer
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        suggestedTypes={groupTypes.map((t) => t.groupType)}
+      />
     </div>
   );
 }

@@ -1069,6 +1069,77 @@ export function listGroupMembers(
   );
 }
 
+export type CreateGroupBody = {
+  groupType: string;
+  groupKey: string;
+  displayName?: string;
+  properties?: Record<string, unknown>;
+};
+
+export function createGroup(body: CreateGroupBody) {
+  return api.post<{ group: AdminGroup }>("/v1/admin/groups", { json: body });
+}
+
+export type UpdateGroupBody = {
+  displayName?: string | null;
+  properties?: Record<string, unknown>;
+  replaceProperties?: boolean;
+};
+
+export function updateGroup(
+  groupType: string,
+  groupKey: string,
+  body: UpdateGroupBody,
+) {
+  return api.patch<{ group: AdminGroup }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}`,
+    { json: body },
+  );
+}
+
+export function deleteGroup(groupType: string, groupKey: string) {
+  return api.delete<{ deleted: boolean }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}`,
+  );
+}
+
+export type AdminGroupMembership = {
+  id: string;
+  groupId: string;
+  contactId: string;
+  role: string | null;
+  joinedAt: string;
+};
+
+export function addGroupMember(
+  groupType: string,
+  groupKey: string,
+  body: { contactId: string; role?: string },
+) {
+  return api.post<{ membership: AdminGroupMembership; created: boolean }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}/members`,
+    { json: body },
+  );
+}
+
+export function removeGroupMember(
+  groupType: string,
+  groupKey: string,
+  contactId: string,
+) {
+  return api.delete<{ removed: boolean }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}/members/${encodeURIComponent(contactId)}`,
+  );
+}
+
 // --- Referrals -----------------------------------------------------------
 
 /**
@@ -1465,6 +1536,83 @@ export function updateContactPreferences(
     `/v1/admin/contacts/${encodeURIComponent(id)}/preferences`,
     { json: body },
   );
+}
+
+export type CreateContactBody = {
+  email?: string;
+  externalId?: string;
+  properties?: Record<string, unknown>;
+};
+
+export function createContact(body: CreateContactBody) {
+  return api.post<{ contact: Contact }>("/v1/admin/contacts", { json: body });
+}
+
+export type UpdateContactBody = {
+  email?: string;
+  properties?: Record<string, unknown>;
+};
+
+export function updateContact(id: string, body: UpdateContactBody) {
+  return api.patch<{ contact: Contact }>(
+    `/v1/admin/contacts/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function deleteContact(id: string) {
+  return api.delete<{ deleted: boolean }>(
+    `/v1/admin/contacts/${encodeURIComponent(id)}`,
+  );
+}
+
+export type MergeContactsBody = {
+  primaryContactId: string;
+  duplicateContactId: string;
+  /** Optional contact snapshots used for cross-key upsert fallback when the
+   * engine lacks a standalone `/v1/admin/identity/merge` route. */
+  primary?: Contact;
+  duplicate?: Contact;
+};
+
+export async function mergeContacts(
+  body: MergeContactsBody,
+): Promise<{ contact: Contact; merged: boolean }> {
+  try {
+    return await api.post<{ contact: Contact; merged: boolean }>(
+      "/v1/admin/identity/merge",
+      {
+        json: {
+          primaryContactId: body.primaryContactId,
+          duplicateContactId: body.duplicateContactId,
+        },
+      },
+    );
+  } catch (err) {
+    // Fallback for engines where POST /v1/admin/identity/merge is not mounted:
+    // if the pair holds disjoint externalId + email keys, POST /v1/admin/contacts
+    // resolves and merges them atomically through the identity resolver.
+    const status =
+      err && typeof err === "object" && "status" in err
+        ? (err as { status: unknown }).status
+        : undefined;
+    if (status === 404 && body.primary && body.duplicate) {
+      const pair =
+        body.primary.externalId && body.duplicate.email
+          ? { externalId: body.primary.externalId, email: body.duplicate.email }
+          : body.duplicate.externalId && body.primary.email
+            ? {
+                externalId: body.duplicate.externalId,
+                email: body.primary.email,
+              }
+            : null;
+      if (pair) {
+        const res = await createContact(pair);
+        return { contact: res.contact, merged: true };
+      }
+    }
+    throw err;
+  }
 }
 
 // --- Lists (defined subscription lists) ----------------------------------

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type {
+  AdminGroup,
+  AdminGroupDetail,
+  AdminGroupMembership,
   ApiKey,
   BucketListItem,
+  Contact,
   EmailDetail,
   EventListItem,
   Flag,
@@ -190,5 +194,138 @@ describe("Forgeline static demo mock adapter", () => {
       `/v1/admin/streams/${created.stream.id}`,
     );
     expect(archived.archived).toBe(true);
+  });
+
+  it("supports stateful Contacts create, update, merge, and delete", async () => {
+    const first = await handleDemoRequest<{ contact: Contact }>(
+      "POST",
+      "/v1/admin/contacts",
+      undefined,
+      {
+        email: "newbie@example.com",
+        externalId: "usr_newbie_1",
+        properties: { plan: "starter", seatCount: 3, vip: false },
+      },
+    );
+    expect(first.contact.email).toBe("newbie@example.com");
+    expect(first.contact.properties).toEqual({
+      plan: "starter",
+      seatCount: 3,
+      vip: false,
+    });
+
+    const updated = await handleDemoRequest<{ contact: Contact }>(
+      "PATCH",
+      `/v1/admin/contacts/${first.contact.id}`,
+      undefined,
+      {
+        email: "newbie-pro@example.com",
+        properties: { plan: "pro", vip: true, seatCount: null },
+      },
+    );
+    expect(updated.contact.email).toBe("newbie-pro@example.com");
+    expect(updated.contact.properties).toEqual({ plan: "pro", vip: true });
+
+    const duplicate = await handleDemoRequest<{ contact: Contact }>(
+      "POST",
+      "/v1/admin/contacts",
+      undefined,
+      {
+        email: "dup@example.com",
+        properties: { source: "import", plan: "free" },
+      },
+    );
+
+    const merged = await handleDemoRequest<{
+      contact: Contact;
+      merged: boolean;
+    }>("POST", "/v1/admin/identity/merge", undefined, {
+      primaryContactId: first.contact.id,
+      duplicateContactId: duplicate.contact.id,
+    });
+    expect(merged.merged).toBe(true);
+    expect(merged.contact.id).toBe(first.contact.id);
+    // Primary wins on conflict ("pro"), duplicate fills missing ("source")
+    expect(merged.contact.properties).toEqual({
+      plan: "pro",
+      vip: true,
+      source: "import",
+    });
+
+    const listedAfterMerge = await handleDemoRequest<{ contacts: Contact[] }>(
+      "GET",
+      "/v1/admin/contacts",
+    );
+    expect(
+      listedAfterMerge.contacts.some((c) => c.id === duplicate.contact.id),
+    ).toBe(false);
+
+    const deleted = await handleDemoRequest<{ deleted: boolean }>(
+      "DELETE",
+      `/v1/admin/contacts/${first.contact.id}`,
+    );
+    expect(deleted.deleted).toBe(true);
+  });
+
+  it("supports stateful Groups create, update, add/remove member, and delete", async () => {
+    const created = await handleDemoRequest<{ group: AdminGroup }>(
+      "POST",
+      "/v1/admin/groups",
+      undefined,
+      {
+        groupType: "workspace",
+        groupKey: "acme-ws",
+        displayName: "Acme Workspace",
+        properties: { tier: "growth", seats: 10 },
+      },
+    );
+    expect(created.group.groupType).toBe("workspace");
+    expect(created.group.groupKey).toBe("acme-ws");
+    expect(created.group.displayName).toBe("Acme Workspace");
+
+    const updated = await handleDemoRequest<{ group: AdminGroup }>(
+      "PATCH",
+      "/v1/admin/groups/workspace/acme-ws",
+      undefined,
+      {
+        displayName: "Acme Global",
+        properties: { tier: "enterprise", region: "us" },
+        replaceProperties: true,
+      },
+    );
+    expect(updated.group.displayName).toBe("Acme Global");
+    expect(updated.group.properties).toEqual({
+      tier: "enterprise",
+      region: "us",
+    });
+
+    const added = await handleDemoRequest<{
+      membership: AdminGroupMembership;
+      created: boolean;
+    }>("POST", "/v1/admin/groups/workspace/acme-ws/members", undefined, {
+      contactId: "cnt_01",
+      role: "admin",
+    });
+    expect(added.created).toBe(true);
+    expect(added.membership.role).toBe("admin");
+
+    const detail = await handleDemoRequest<{ group: AdminGroupDetail }>(
+      "GET",
+      "/v1/admin/groups/workspace/acme-ws",
+    );
+    expect(detail.group.memberCount).toBe(1);
+    expect(detail.group.recentMembers[0]?.contactId).toBe("cnt_01");
+
+    const removed = await handleDemoRequest<{ removed: boolean }>(
+      "DELETE",
+      "/v1/admin/groups/workspace/acme-ws/members/cnt_01",
+    );
+    expect(removed.removed).toBe(true);
+
+    const deleted = await handleDemoRequest<{ deleted: boolean }>(
+      "DELETE",
+      "/v1/admin/groups/workspace/acme-ws",
+    );
+    expect(deleted.deleted).toBe(true);
   });
 });
