@@ -99,6 +99,7 @@ export const requirePublishableOrIngest = createMiddleware<AppEnv>(
       name: key.name,
       scopes,
       allowedOrigins: allowed,
+      streamId: key.streamId,
     });
     c.set("publishable", true);
 

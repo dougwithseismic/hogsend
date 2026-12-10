@@ -128,6 +128,8 @@ const listRoute = createRoute({
         // is a real JSON number ≥ `propertyGte`. Composable with ordering.
         propertyKey: z.string().regex(PROPERTY_KEY_RE).optional(),
         propertyGte: z.coerce.number().optional(),
+        // PRD 18 — filter to contacts who have emitted at least one event in this stream.
+        streamId: z.string().uuid().optional(),
       })
       .refine(
         (q) => q.orderBy !== "property" || q.orderProperty !== undefined,
@@ -328,6 +330,7 @@ export const contactsRouter = new OpenAPIHono<AppEnv>()
       orderDir,
       propertyKey,
       propertyGte,
+      streamId,
     } = c.req.valid("query");
 
     const searchFilter = search ? contactSearchFilter(search) : undefined;
@@ -428,6 +431,17 @@ export const contactsRouter = new OpenAPIHono<AppEnv>()
           ? not(identifiedContactFilter())
           : undefined;
 
+    const streamFilter = streamId
+      ? sql`exists (
+          select 1 from user_events ue
+          where ue.stream_id = ${streamId}
+            and (
+              ue.contact_id = ${contacts.id}
+              or (ue.contact_id is null and ue.user_id = ${contactKeySql()})
+            )
+        )`
+      : undefined;
+
     const where = and(
       isNull(contacts.deletedAt),
       ...(identityFilter ? [identityFilter] : []),
@@ -435,6 +449,7 @@ export const contactsRouter = new OpenAPIHono<AppEnv>()
       ...(revenueFilter ? [revenueFilter] : []),
       ...(dealStageFilter ? [dealStageFilter] : []),
       ...(propertyFilter ? [propertyFilter] : []),
+      ...(streamFilter ? [streamFilter] : []),
     );
 
     const [rows, totalRows] = await Promise.all([

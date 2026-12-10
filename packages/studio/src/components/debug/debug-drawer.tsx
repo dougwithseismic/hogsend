@@ -4,6 +4,7 @@ import { CheckCircle2, Plus, Shuffle, Trash2, Zap } from "lucide-react";
 import { createContext, useContext, useMemo, useRef, useState } from "react";
 import { ContactPicker } from "@/components/contact-picker";
 import { EventPicker } from "@/components/event-picker";
+import { useStreamScope } from "@/components/streams/stream-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/drawer";
@@ -178,9 +179,11 @@ export function DebugDrawer({
   onClose: () => void;
 }) {
   const { toast } = useToast();
+  const { streams, selectedStreamId } = useStreamScope();
   const [event, setEvent] = useState("");
   const [userId, setUserId] = useState(randomUserId);
   const [userEmail, setUserEmail] = useState("");
+  const [streamOverride, setStreamOverride] = useState<string>("");
   const [rows, setRows] = useState<PropRow[]>([]);
   const [propError, setPropError] = useState<string | null>(null);
   const [result, setResult] = useState<IngestResult | null>(null);
@@ -217,6 +220,7 @@ export function DebugDrawer({
       userId: string;
       userEmail?: string;
       properties: Record<string, unknown>;
+      streamId?: string | null;
     }) => ingestEvent(vars),
     onSuccess: (res) => {
       setResult(res);
@@ -248,11 +252,13 @@ export function DebugDrawer({
       return;
     }
     setPropError(null);
+    const effectiveStreamId = streamOverride || selectedStreamId || null;
     send.mutate({
       event: event.trim(),
       userId: userId.trim(),
       userEmail: userEmail.trim() || undefined,
       properties: built.properties,
+      streamId: effectiveStreamId,
     });
   };
 
@@ -267,6 +273,23 @@ export function DebugDrawer({
       description="POSTs to /v1/admin/events — the same path real events take."
     >
       <div className="space-y-5">
+        {streams.length > 0 ? (
+          <div className="space-y-1.5">
+            <Label htmlFor="debug-stream">Stream (optional)</Label>
+            <Select
+              id="debug-stream"
+              value={streamOverride || selectedStreamId || ""}
+              onChange={(e) => setStreamOverride(e.target.value)}
+            >
+              <option value="">No stream (untagged)</option>
+              {streams.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.slug})
+                </option>
+              ))}
+            </Select>
+          </div>
+        ) : null}
         <div className="space-y-1.5">
           <Label>Event name</Label>
           <EventPicker

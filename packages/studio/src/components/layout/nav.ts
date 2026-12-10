@@ -14,6 +14,7 @@ import {
   Megaphone,
   Plug,
   QrCode,
+  Radio,
   Send,
   Settings,
   Share2,
@@ -29,6 +30,7 @@ export type NavItem = {
 
 export const navItems: NavItem[] = [
   { label: "Overview", path: "/", icon: LayoutDashboard },
+  { label: "Streams", path: "/streams", icon: Radio },
   { label: "Impact", path: "/impact", icon: TrendingUp },
   { label: "Events", path: "/events", icon: Activity },
   { label: "Sends", path: "/sends", icon: Send },

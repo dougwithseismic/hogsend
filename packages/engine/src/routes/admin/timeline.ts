@@ -4,6 +4,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, count, desc, eq, isNull } from "drizzle-orm";
 import type { AppEnv } from "../../app.js";
 import { contactKey, resolveContact } from "../../lib/contacts.js";
+import { getStreamBadgeMap } from "../../lib/streams.js";
 
 const timelineEntrySchema = z.object({
   type: z.enum(["event", "journey", "email"]),
@@ -173,7 +174,13 @@ export const timelineRouter = new OpenAPIHono<AppEnv>().openapi(
         : Promise.resolve(0),
     ]);
 
+    const streamMap = await getStreamBadgeMap(
+      db,
+      eventRows.map((r) => r.streamId),
+    );
+
     for (const row of eventRows) {
+      const streamId = row.streamId ?? null;
       entries.push({
         type: "event",
         timestamp: row.occurredAt.toISOString(),
@@ -181,6 +188,9 @@ export const timelineRouter = new OpenAPIHono<AppEnv>().openapi(
           id: row.id,
           event: row.event,
           properties: row.properties ?? {},
+          source: row.source ?? null,
+          streamId,
+          stream: streamId ? (streamMap.get(streamId) ?? null) : null,
         },
       });
     }

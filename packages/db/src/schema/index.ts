@@ -40,6 +40,7 @@ export * from "./referral-touches.js";
 export * from "./relations.js";
 export * from "./sms-sends.js";
 export * from "./sms-suppressions.js";
+export * from "./streams.js";
 export * from "./tracked-links.js";
 export * from "./user-events.js";
 export * from "./webhook-deliveries.js";

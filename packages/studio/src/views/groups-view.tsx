@@ -16,6 +16,7 @@ import {
   PageHeader,
   TableSkeleton,
 } from "@/components/states";
+import { useStreamScope } from "@/components/streams/stream-context";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
@@ -255,6 +256,7 @@ function ColumnsMenu({
  */
 export function GroupsView() {
   const navigate = useNavigate();
+  const { selectedStreamId } = useStreamScope();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [groupType, setGroupType] = useState("");
@@ -280,6 +282,7 @@ export function GroupsView() {
     search: search || undefined,
     sort,
     order,
+    streamId: selectedStreamId ?? undefined,
   };
 
   const query = useQuery({

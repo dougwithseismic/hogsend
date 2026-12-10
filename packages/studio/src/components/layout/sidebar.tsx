@@ -1,20 +1,38 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { ArrowUpRight, BookOpen } from "lucide-react";
+import { ArrowUpRight, BookOpen, X } from "lucide-react";
+import { StreamSwitcher } from "@/components/streams/stream-context";
 import { links } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 import { navItems } from "./nav";
 
-export function Sidebar() {
+export function Sidebar({
+  mobileOpen = false,
+  onMobileClose,
+}: {
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
+}) {
   const pathname = useRouterState({
     select: (s) => s.location.pathname,
   });
 
-  return (
-    <aside className="flex h-full w-60 flex-col border-r border-hairline-faint bg-ink">
-      <div className="flex h-14 items-center border-b border-hairline-faint px-5">
+  const content = (
+    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-hairline-faint bg-ink">
+      <div className="flex h-14 items-center justify-between border-b border-hairline-faint px-5">
         <Logo />
+        {onMobileClose ? (
+          <button
+            type="button"
+            onClick={onMobileClose}
+            aria-label="Close navigation menu"
+            className="rounded-md p-1.5 text-white/60 hover:bg-white/5 hover:text-white md:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        ) : null}
       </div>
+      <StreamSwitcher />
       <nav className="flex-1 space-y-1 overflow-y-auto p-2">
         {navItems.map((item) => {
           const active =
@@ -26,6 +44,7 @@ export function Sidebar() {
             <Link
               key={item.path}
               to={item.path}
+              onClick={onMobileClose}
               className={cn(
                 "flex items-center gap-3 rounded-md px-3 py-2 text-[15px] tracking-[-0.02em] outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-accent",
                 active
@@ -52,5 +71,22 @@ export function Sidebar() {
         </a>
       </div>
     </aside>
+  );
+
+  return (
+    <>
+      <div className="hidden h-full md:flex">{content}</div>
+      {mobileOpen ? (
+        <div className="fixed inset-0 z-40 flex md:hidden">
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+            onClick={onMobileClose}
+          />
+          <div className="relative z-10 flex h-full">{content}</div>
+        </div>
+      ) : null}
+    </>
   );
 }

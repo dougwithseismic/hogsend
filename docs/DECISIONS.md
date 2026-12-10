@@ -13,6 +13,13 @@ and [product-spec.md](product-spec.md); architecture rules live in the root
   benefit from code rewrites … do some deep research online as to what, if any,
   features are required here, just working in autonomous fashion to build the
   best version of … hogsend." Invoked via `/autopilot`.
+- **Wave 2 Brief** (2026-12-07, the user's words): turn Hogsend Studio from a
+  read-only inspector into an interactive dashboard where anyone can create and
+  edit contacts, groups, templates, segments, campaigns, journeys, and ops
+  config without a deploy; add first-class multi-app **Streams** so 5–20+ web
+  apps/products can stream into one unified portfolio dashboard using one
+  script, with unified cross-site People & Groups identification across all
+  connected properties. Invoked via `/autopilot`.
 - **Ship rights** (2026-11-21, granted by the `/autopilot` brief): push feature
   branches, open PRs, merge PRs once the required checks are green, and
   deploy the docs site. NOT covered: merging the changesets "Version
@@ -67,6 +74,23 @@ and [product-spec.md](product-spec.md); architecture rules live in the root
   faster and more precisely than the incumbents' automation canvases.
 - **Shape**: a self-hosted engine consumed as a dependency (`@hogsend/engine`),
   scaffolded with `create-hogsend`. Cloud is a later, separate concern.
+- **Interactive Studio & Multi-App Streams (2026-12-07)**:
+  - **Hybrid Code + Studio model**: DB-authored items (blueprints, DB templates,
+    dynamic segments, streams) live cleanly alongside git-authored code items
+    with explicit `Code` vs `Studio` badges. Studio never mutates repo files;
+    code stays first-class and blueprints can promote to code.
+  - **Global shared People & Groups across Streams**: one Hogsend instance owns
+    one unified `contacts` + `groups` graph across all connected Streams (5–20+
+    apps/sites), with per-stream event tagging (`user_events.stream_id`),
+    portfolio rollups, and stream filtering across Studio. Tenant/workspace
+    isolation stays a separate Cloud concern.
+  - **Structured Journey Builder, not free-form canvas**: Studio Blueprint
+    authoring uses a structured vertical step editor + live read-only
+    `JourneyFlow` preview rather than a drag-and-drop canvas.
+  - **Deterministic cross-site identity**: first-party cookie sharing for
+    subdomains (`*.domain.com`), opt-in cross-domain link decoration for
+    sibling domains, and deterministic stitch on email/login/tracked-click
+    (`hs_t`) — never brittle browser fingerprinting.
 
 ## Refactor rules (2026-11-21)
 

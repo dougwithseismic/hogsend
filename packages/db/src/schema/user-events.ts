@@ -44,6 +44,9 @@ export const userEvents = pgTable(
     // "stripe", …), "api", "studio", a connector id, "journey", etc. Nullable —
     // events ingested before this column existed have no recorded origin.
     source: text("source"),
+    // PRD 18 — owning Stream (connected web app / product / service). Soft ref
+    // (no FK cascade) matching `contact_id`; NULL for untagged/legacy events.
+    streamId: uuid("stream_id"),
     idempotencyKey: text("idempotency_key"),
     occurredAt: timestamp("occurred_at", { withTimezone: true })
       .defaultNow()
@@ -100,5 +103,10 @@ export const userEvents = pgTable(
     index("user_events_contact_event_occurred_idx")
       .on(table.contactId, table.event, table.occurredAt)
       .where(sql`contact_id IS NOT NULL`),
+    // PRD 18 — portfolio rollups & stream-scoped event feeds. Partial because
+    // legacy and untagged rows are NULL.
+    index("user_events_stream_occurred_idx")
+      .on(table.streamId, table.occurredAt)
+      .where(sql`stream_id IS NOT NULL`),
   ],
 );

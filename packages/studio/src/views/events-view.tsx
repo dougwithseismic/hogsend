@@ -11,6 +11,10 @@ import {
   PageHeader,
   TableSkeleton,
 } from "@/components/states";
+import {
+  StreamBadgePill,
+  useStreamScope,
+} from "@/components/streams/stream-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/drawer";
@@ -121,6 +125,13 @@ function EventDetailDrawer({
             ) : null}
           </div>
 
+          {event.stream ? (
+            <div className="space-y-1.5">
+              <SectionHeading>Stream</SectionHeading>
+              <StreamBadgePill stream={event.stream} />
+            </div>
+          ) : null}
+
           <section className="space-y-2">
             <SectionHeading>Event properties</SectionHeading>
             <PropertyTable
@@ -159,6 +170,8 @@ export function EventsView() {
     null,
   );
 
+  const { selectedStreamId, setSelectedStreamId } = useStreamScope();
+
   // Recompute the window start only when the window changes (stable query key).
   const fromIso = useMemo(() => {
     if (filters.window === "all") return undefined;
@@ -171,6 +184,7 @@ export function EventsView() {
     event: filters.event || undefined,
     userId: filters.userId || undefined,
     source: filters.source || undefined,
+    streamId: selectedStreamId ?? undefined,
     from: fromIso,
   };
 
@@ -327,6 +341,7 @@ export function EventsView() {
             <TableHeader>
               <TableRow>
                 <TableHead>Event</TableHead>
+                <TableHead>Stream</TableHead>
                 <TableHead>Source</TableHead>
                 <TableHead>Person</TableHead>
                 <TableHead>Properties</TableHead>
@@ -342,6 +357,19 @@ export function EventsView() {
                 >
                   <TableCell className="font-mono text-xs text-white">
                     {ev.event}
+                  </TableCell>
+                  <TableCell>
+                    {ev.stream ? (
+                      <StreamBadgePill
+                        stream={ev.stream}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedStreamId(ev.stream?.id ?? null);
+                        }}
+                      />
+                    ) : (
+                      <span className="text-white/30">—</span>
+                    )}
                   </TableCell>
                   <TableCell>
                     {ev.source ? (

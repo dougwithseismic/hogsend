@@ -12,6 +12,8 @@ export interface ApiKeyContext {
   // per-key browser Origin allowlist. `requireApiKey` (the secret path) never
   // populates it, so its behavior is unchanged.
   allowedOrigins?: string[] | null;
+  // PRD 18 — optional Stream binding on this key (null for global keys).
+  streamId?: string | null;
 }
 
 const SCOPE_HIERARCHY: Record<string, number> = {
@@ -57,6 +59,7 @@ export interface CachedApiKey extends ApiKeyContext {
   expiresAt: Date | null;
   lastUsedAt: Date | null;
   allowedOrigins: string[] | null;
+  streamId: string | null;
 }
 
 const KEY_CACHE = new Map<string, { data: CachedApiKey; cachedAt: number }>();
@@ -104,6 +107,7 @@ export async function loadApiKey(
     expiresAt: key.expiresAt,
     lastUsedAt: key.lastUsedAt,
     allowedOrigins: key.allowedOrigins ?? null,
+    streamId: key.streamId ?? null,
   };
   KEY_CACHE.set(keyHash, { data, cachedAt: Date.now() });
 
@@ -148,7 +152,12 @@ export const requireApiKey = createMiddleware<AppEnv>(async (c, next) => {
     return c.json({ error: "API key expired" }, 401);
   }
 
-  c.set("apiKey", { id: key.id, name: key.name, scopes: key.scopes });
+  c.set("apiKey", {
+    id: key.id,
+    name: key.name,
+    scopes: key.scopes,
+    streamId: key.streamId,
+  });
   return next();
 });
 

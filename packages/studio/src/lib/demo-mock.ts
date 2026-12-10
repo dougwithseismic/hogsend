@@ -37,10 +37,14 @@ import type {
   JourneyTemplate,
   LinkDetail,
   OverviewMetrics,
+  PortfolioOverview,
   Readiness,
   ReferralBeneficiary,
   ReferralOverview,
   SourceEntry,
+  StreamItem,
+  StreamKind,
+  StreamOverviewItem,
   Suppression,
   TargetingCatalog,
   TargetingEventName,
@@ -81,6 +85,7 @@ type DemoState = {
   links: LinkDetail[];
   deals: Deal[];
   groups: AdminGroupDetail[];
+  streams: StreamOverviewItem[];
   fxBase: string | null;
 };
 
@@ -852,6 +857,101 @@ function createInitialState(): DemoState {
     },
   ];
 
+  const streams: StreamOverviewItem[] = [
+    {
+      id: "str_app",
+      slug: "forgeline-app",
+      name: "Forgeline Web App",
+      description: "Core product workspace, PR reviews, and repo integrations",
+      kind: "web",
+      origins: ["https://app.forgeline.dev"],
+      color: "#f64838",
+      lastEventAt: isoAgo(4),
+      archivedAt: null,
+      health: "live",
+      createdAt: isoAgo(60 * 24 * 120),
+      updatedAt: isoAgo(4),
+      events24h: 18420,
+      events7d: 112400,
+      activeContacts24h: 1180,
+      activeContacts7d: 3420,
+      keyCount: 2,
+    },
+    {
+      id: "str_marketing",
+      slug: "marketing-site",
+      name: "Marketing Site",
+      description: "Landing pages, pricing calculator, and interactive demo",
+      kind: "web",
+      origins: ["https://forgeline.dev", "https://www.forgeline.dev"],
+      color: "#3b82f6",
+      lastEventAt: isoAgo(9),
+      archivedAt: null,
+      health: "live",
+      createdAt: isoAgo(60 * 24 * 120),
+      updatedAt: isoAgo(9),
+      events24h: 9240,
+      events7d: 58900,
+      activeContacts24h: 2140,
+      activeContacts7d: 9810,
+      keyCount: 1,
+    },
+    {
+      id: "str_docs",
+      slug: "docs-changelog",
+      name: "Docs & Changelog",
+      description: "Developer documentation, guides, and public release notes",
+      kind: "web",
+      origins: ["https://docs.forgeline.dev"],
+      color: "#10b981",
+      lastEventAt: isoAgo(22),
+      archivedAt: null,
+      health: "live",
+      createdAt: isoAgo(60 * 24 * 90),
+      updatedAt: isoAgo(22),
+      events24h: 4110,
+      events7d: 26300,
+      activeContacts24h: 640,
+      activeContacts7d: 2190,
+      keyCount: 1,
+    },
+    {
+      id: "str_billing",
+      slug: "billing-backend",
+      name: "Billing & Stripe Sync",
+      description: "Server-side subscription lifecycle and invoice webhooks",
+      kind: "backend",
+      origins: [],
+      color: "#8b5cf6",
+      lastEventAt: isoAgo(95),
+      archivedAt: null,
+      health: "quiet",
+      createdAt: isoAgo(60 * 24 * 110),
+      updatedAt: isoAgo(95),
+      events24h: 312,
+      events7d: 2140,
+      activeContacts24h: 194,
+      activeContacts7d: 890,
+      keyCount: 1,
+    },
+  ];
+
+  // Tag initial demo events across streams so portfolio filtering shines.
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    if (!ev) continue;
+    const assigned = streams[i % streams.length];
+    if (assigned) {
+      ev.streamId = assigned.id;
+      ev.stream = {
+        id: assigned.id,
+        slug: assigned.slug,
+        name: assigned.name,
+        color: assigned.color,
+      };
+    }
+  }
+
   return {
     journeys,
     buckets,
@@ -867,6 +967,7 @@ function createInitialState(): DemoState {
     links,
     deals,
     groups,
+    streams,
     fxBase: "USD",
   };
 }
@@ -1296,10 +1397,114 @@ export async function handleDemoRequest<T>(
     return { status: "ok", mode: "demo", version: "0.68.0" } as T;
   }
 
+  // Streams (multi-app portfolio)
+  if (clean === "/v1/admin/streams/overview") {
+    const active = state.streams.filter((s) => !s.archivedAt);
+    const portfolio: PortfolioOverview = {
+      totals: {
+        streams: active.length,
+        liveStreams: active.filter((s) => s.health === "live").length,
+        events24h: active.reduce((acc, s) => acc + s.events24h, 0),
+        events7d: active.reduce((acc, s) => acc + s.events7d, 0),
+        activeContacts24h: Math.round(
+          active.reduce((acc, s) => acc + s.activeContacts24h, 0) * 0.72,
+        ),
+        activeContacts7d: Math.round(
+          active.reduce((acc, s) => acc + s.activeContacts7d, 0) * 0.68,
+        ),
+      },
+      streams: active,
+    };
+    return portfolio as T;
+  }
+  if (clean === "/v1/admin/streams") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as {
+        name?: string;
+        slug?: string;
+        description?: string | null;
+        kind?: StreamKind;
+        origins?: string[];
+        color?: string;
+      };
+      const nowIso = new Date().toISOString();
+      const created: StreamOverviewItem = {
+        id: `str_${Date.now()}`,
+        slug: (b.slug ?? "new-stream").trim().toLowerCase(),
+        name: (b.name ?? "New Stream").trim(),
+        description: b.description ?? null,
+        kind: b.kind ?? "web",
+        origins: b.origins ?? [],
+        color: b.color ?? "#f64838",
+        lastEventAt: null,
+        archivedAt: null,
+        health: "waiting",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        events24h: 0,
+        events7d: 0,
+        activeContacts24h: 0,
+        activeContacts7d: 0,
+        keyCount: 0,
+      };
+      state.streams.unshift(created);
+      return { stream: created } as T;
+    }
+    const items: StreamItem[] = state.streams.filter((s) => !s.archivedAt);
+    return { streams: items } as T;
+  }
+  const streamKeyMatch = clean.match(/^\/v1\/admin\/streams\/([^/]+)\/key$/);
+  if (streamKeyMatch?.[1] && m === "POST") {
+    const id = decodeURIComponent(streamKeyMatch[1]);
+    const s = state.streams.find((x) => x.id === id);
+    const b = (body ?? {}) as { name?: string; publishable?: boolean };
+    const pub = b.publishable !== false;
+    if (s) s.keyCount += 1;
+    const rawKey = `${pub ? "pk_live_" : "hsk_"}demo_${Date.now().toString(36)}`;
+    return {
+      id: `key_${Date.now()}`,
+      name: b.name ?? `${s?.name ?? "Stream"} (${pub ? "browser" : "server"})`,
+      key: rawKey,
+      keyPrefix: rawKey.slice(0, 12),
+      streamId: id,
+      publishable: pub,
+      allowedOrigins: pub ? (s?.origins ?? []) : null,
+      createdAt: new Date().toISOString(),
+    } as T;
+  }
+  const streamItemMatch = clean.match(/^\/v1\/admin\/streams\/([^/]+)$/);
+  if (streamItemMatch?.[1]) {
+    const id = decodeURIComponent(streamItemMatch[1]);
+    const s = state.streams.find((x) => x.id === id);
+    if (m === "PATCH" && s && body && typeof body === "object") {
+      const b = body as Partial<StreamItem>;
+      if (b.name !== undefined) s.name = b.name;
+      if (b.slug !== undefined) s.slug = b.slug;
+      if (b.description !== undefined) s.description = b.description;
+      if (b.kind !== undefined) s.kind = b.kind;
+      if (b.origins !== undefined) s.origins = b.origins;
+      if (b.color !== undefined) s.color = b.color;
+      s.updatedAt = new Date().toISOString();
+      return { stream: s } as T;
+    }
+    if (m === "DELETE" && s) {
+      s.archivedAt = new Date().toISOString();
+      return { archived: true, stream: s } as T;
+    }
+    return { stream: s ?? state.streams[0] } as T;
+  }
+
   // Overview
   if (clean === "/v1/admin/metrics/overview") {
+    const streamId =
+      typeof query?.streamId === "string" ? query.streamId : null;
+    const scoped = streamId
+      ? state.streams.find((s) => s.id === streamId)
+      : undefined;
     const overview: OverviewMetrics = {
-      totalContacts: 4820 + (state.contacts.length - 6),
+      totalContacts: scoped
+        ? scoped.activeContacts7d
+        : 4820 + (state.contacts.length - 6),
       activeJourneys: state.journeys.filter((j) => j.enabled).length,
       emailsSent24h: 1842,
       emailsSent7d: 12490,
@@ -2244,7 +2449,17 @@ export async function handleDemoRequest<T>(
         userId?: string;
         userEmail?: string;
         properties?: Record<string, unknown>;
+        streamId?: string;
       };
+      const matchedStream = payload.streamId
+        ? state.streams.find((s) => s.id === payload.streamId)
+        : undefined;
+      if (matchedStream) {
+        matchedStream.events24h += 1;
+        matchedStream.events7d += 1;
+        matchedStream.lastEventAt = new Date().toISOString();
+        matchedStream.health = "live";
+      }
       const item: EventListItem = {
         id: `evt_live_${Date.now()}`,
         userId: payload.userId ?? "usr_maya_01",
@@ -2252,15 +2467,29 @@ export async function handleDemoRequest<T>(
         properties: payload.properties ?? {},
         occurredAt: new Date().toISOString(),
         source: "studio",
+        streamId: matchedStream?.id ?? null,
+        stream: matchedStream
+          ? {
+              id: matchedStream.id,
+              slug: matchedStream.slug,
+              name: matchedStream.name,
+              color: matchedStream.color,
+            }
+          : null,
         userEmail: payload.userEmail ?? "maya@linearforge.dev",
         contactId: "cnt_01",
       };
       state.events.unshift(item);
       return { stored: true, exits: [] } as T;
     }
+    const streamId =
+      typeof query?.streamId === "string" ? query.streamId : null;
+    const filteredEvents = streamId
+      ? state.events.filter((e) => e.streamId === streamId)
+      : state.events;
     return {
-      events: state.events,
-      total: state.events.length,
+      events: filteredEvents,
+      total: filteredEvents.length,
       limit: 50,
       offset: 0,
     } as T;

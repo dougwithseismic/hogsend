@@ -14,6 +14,8 @@ const apiKeySchema = z.object({
   // Per-key browser Origin allowlist for publishable (pk_) keys; null for
   // secret keys.
   allowedOrigins: z.array(z.string()).nullable(),
+  // PRD 18 — optional Stream binding (null for global keys).
+  streamId: z.string().nullable(),
   createdBy: z.string().nullable(),
   lastUsedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),
@@ -266,6 +268,7 @@ function serializeKey(row: typeof apiKeys.$inferSelect) {
     keyPrefix: row.keyPrefix,
     scopes: row.scopes as string[],
     allowedOrigins: row.allowedOrigins ?? null,
+    streamId: row.streamId ?? null,
     createdBy: row.createdBy,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
@@ -432,6 +435,7 @@ export const apiKeysRouter = new OpenAPIHono<AppEnv>()
         .insert(apiKeys)
         .values({
           organizationId: old.organizationId,
+          streamId: old.streamId,
           name: old.name,
           keyPrefix: prefix,
           keyHash: hash,

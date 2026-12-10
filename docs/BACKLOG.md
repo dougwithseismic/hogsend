@@ -21,6 +21,24 @@ Market picture: [MARKET.md](MARKET.md). Earlier runs: [archive/](archive/).
 | 16 | Exactly-once connector actions (#661) | `[ ]` | — | Layer-2 dedup for Telegram/Discord sends, matching email/SMS. |
 | 17 | Deliverability panel | `[ ]` | — | Bounce/complaint rates against the Gmail/Yahoo bulk-sender thresholds, in Studio and `check-alerts`. |
 
+## Wave 2 — Interactive Studio + Multi-App Streams & Cross-Site Identity (2026-12-07)
+
+Lanes:
+- **Foundation (critical path)**: PRD 18 (`streams` table + migration `0076`, stream-tagged ingest, `/v1/admin/streams`, Studio Stream Switcher & Portfolio view) — ships first so every interactive view is stream-aware.
+- **Lane A (SDK & Cross-Site)**: PRD 19 (`@hogsend/js` cookie storage, cross-domain link decoration, universal snippet attributes, per-stream contact/group activity badges).
+- **Lane B (People & Groups CRUD)**: PRD 20 (Contacts create/edit/delete/merge/CSV import + Groups write routes & Studio CRUD).
+- **Lane C (No-Deploy Authoring)**: PRD 21 (DB-backed email templates + code override; DB-backed dynamic segments) → PRD 22 (Campaign composer + structured Blueprint Journey builder).
+- **Lane D (Ops CRUD)**: PRD 23 (Webhooks, Alerts, Suppressions CRUD + API key rotation button completing PRD 10).
+
+| # | PRD | Status | Depends | Scope |
+|---|-----|--------|---------|-------|
+| 18 | [Multi-app Streams foundation & Portfolio view](prds/18-streams-foundation.md) | `[x] PR opened (2026-12-07, migration 0076)` | — | First-class `streams` table + `stream_id` on `user_events`/`api_keys`, hot-path-safe resolution, `/v1/admin/streams` CRUD + portfolio overview, Studio Stream Switcher + `/streams` Portfolio Command Center + stream badges + demo dataset. |
+| 19 | Cross-site People & Group identification (`@hogsend/js`) | `[ ]` | 18 | First-party subdomain cookie adapter, opt-in cross-domain link decoration (`crossDomain`), universal `/hogsend.js` `data-*` attributes, and "Active across streams" pills on Contacts & Groups. |
+| 20 | Interactive Contacts & Groups workbench | `[ ]` | 18 | Create/edit/delete/merge contacts + custom traits + CSV import in Studio; admin write routes + Studio CRUD for Groups and group memberships. |
+| 21 | Editable Templates (no-deploy copy) & Dynamic Segments | `[ ]` | 18 | DB-backed email templates (live preview, test send, optional override of code templates with `Code`/`Studio` badge) + DB-backed dynamic segments authored via `ConditionBuilder`. |
+| 22 | Campaign Composer & Structured Blueprint Journey Builder | `[ ]` | 21 | Create/target/schedule single & multi-step campaigns in Studio; structured step editor for `journey_blueprints` with live `JourneyFlow` preview, validation, publish/disable, and promote-to-code. |
+| 23 | Interactive Ops — Webhooks, Alerts, Suppressions & Key Rotation | `[ ]` | — | Studio CRUD views for Outbound Webhooks (with test fire + secret rotation), Alert Rules, Suppressions (add/remove/import), and API Key rotation button (closes PRD 10 seam). |
+
 ## Launch bar (API / developer tool)
 
 - [ ] Quickstart works when copied and pasted: `pnpm dlx create-hogsend@latest` → install → `check-types` → build → boot → health 200 (PRD 06 for `check-types`). On 0.68.0 install, `check-types`, tests and build pass; boot → health not re-checked.
