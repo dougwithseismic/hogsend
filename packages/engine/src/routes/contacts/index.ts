@@ -256,7 +256,13 @@ export const contactsRouter = new OpenAPIHono<AppEnv>()
           c.get("publishable") === true
             ? {
                 create: "on-miss",
-                allowMerge: "anonymous-only",
+                // PRD 14 (#629): token-proven browser sign-in/identify uses
+                // "never-identified-pair" so two people sharing a browser without
+                // `reset()` are never silently fused; anon-only writes keep
+                // "anonymous-only" so they cannot attach to identified contacts.
+                allowMerge: body.userId
+                  ? "never-identified-pair"
+                  : "anonymous-only",
                 trustedKinds: body.userId
                   ? ["anonymous", "external"]
                   : ["anonymous"],

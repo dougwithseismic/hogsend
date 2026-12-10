@@ -127,18 +127,15 @@ export interface ResolvePolicy {
    * one `anonymous` key, and then refuses to fill-in-link to / merge with an
    * identified contact and ignores the `contactId` provenance pin.
    *
-   * `"never-identified-pair"` is RESERVED and NOT IMPLEMENTED — selecting it
-   * throws until it is. It names the rule the current vocabulary cannot
-   * express: never merge two ALREADY-IDENTIFIED persons. The concrete harm it
-   * will one day prevent: person A signs in on a browser (the browser's anon
-   * id `V` is claimed onto A's identified contact), then person B signs in on
-   * the SAME browser without `reset()` — the resolve `{ userId: B,
-   * anonymousId: V }` finds two candidates, both identified, and
-   * `mergeContacts` folds two real humans into one: {@link pickSurvivor}
-   * prefers identified-then-oldest and never checks whether BOTH candidates
-   * are identified. Shared computers, family devices and kiosks make this an
-   * ordinary event, not an attack. Fixing it is a behaviour change and out of
-   * this refactor's scope (D8); no built-in caller selects the value.
+   * `"never-identified-pair"` (PRD 14 / #629) refuses to merge two
+   * ALREADY-IDENTIFIED persons (candidates carrying distinct `external_id`s).
+   * Prevents the shared-browser bug where person A signs in on a browser
+   * (claiming anon id `V`), then person B signs in on the same browser without
+   * `reset()`: instead of folding B into A, A stays untouched, B resolves (or
+   * creates) cleanly on its own contact without stealing `V`, and A's
+   * `external_id` is reported in `mergedIdentifiedKeys` alongside an
+   * `identity.merge.refused_identified_pair` warning log. Merging an
+   * anonymous-only contact into an identified contact remains allowed.
    */
   allowMerge: "any" | "anonymous-only" | "never-identified-pair";
   /**

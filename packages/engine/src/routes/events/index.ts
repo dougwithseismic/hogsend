@@ -250,7 +250,12 @@ export const eventsRouter = new OpenAPIHono<AppEnv>().openapi(
           c.get("publishable") === true
             ? {
                 create: observationOnly ? "refuse-on-miss" : "on-miss",
-                allowMerge: "anonymous-only",
+                // PRD 14 (#629): token-proven browser events carrying a `userId`
+                // use "never-identified-pair" so a shared browser never fuses two
+                // already-identified contacts; anon-only writes keep "anonymous-only".
+                allowMerge: body.userId
+                  ? "never-identified-pair"
+                  : "anonymous-only",
                 trustedKinds: body.userId
                   ? ["anonymous", "external"]
                   : ["anonymous"],

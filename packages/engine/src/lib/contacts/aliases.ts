@@ -269,13 +269,18 @@ export async function claimIdentityKey(
  * With an empty `contact_aliases` this behaves exactly as the old column-first
  * order did, which is what makes the flip revertable.
  */
-export async function findByKey(
-  tx: Tx,
+/**
+ * Single-statement alias probe (`contact_aliases` → live `contacts`).
+ * Shared by {@link findByKey} and the lock-free warm-resolve fast path in
+ * `resolver.ts` (PRD 12 B1): a hit proves the key already owns a live alias
+ * row, so warm callers can skip `ensureIdentityAliases` and the advisory-lock
+ * transaction when no mutation beyond `last_seen_at` is required.
+ */
+export async function findByKeyViaAlias(
+  db: Database | Tx,
   key: ResolveKey,
 ): Promise<ContactRow | null> {
-  // (1) Alias probe FIRST. Single round trip; served by the
-  // `contact_aliases_kind_value_idx` unique index plus a PK join.
-  const viaAlias = await tx
+  const viaAlias = await db
     .select({ contact: contacts })
     .from(contactAliases)
     .innerJoin(
@@ -292,7 +297,17 @@ export async function findByKey(
       ),
     )
     .limit(1);
-  if (viaAlias[0]) return viaAlias[0].contact;
+  return viaAlias[0]?.contact ?? null;
+}
+
+export async function findByKey(
+  tx: Tx,
+  key: ResolveKey,
+): Promise<ContactRow | null> {
+  // (1) Alias probe FIRST. Single round trip; served by the
+  // `contact_aliases_kind_value_idx` unique index plus a PK join.
+  const viaAlias = await findByKeyViaAlias(tx, key);
+  if (viaAlias) return viaAlias;
 
   // (2) Identity-column probe — unchanged.
   const column =
