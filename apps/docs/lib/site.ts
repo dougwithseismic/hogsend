@@ -19,7 +19,7 @@ export const RAILWAY_DEPLOY_URL =
   "https://railway.com/deploy/hogsend-posthog-audience-stack";
 /** The zero-backend interactive Forgeline Studio demo served at /demo. */
 export const DEMO_URL = "/demo";
-export const ENGINE_VERSION = "0.68.0"; // bump per release
+export const ENGINE_VERSION = "0.70.0"; // bump per release
 export const CONTACT_EMAIL = "doug@withseismic.com";
 export const LINKEDIN_URL = "https://www.linkedin.com/in/dougsilkstone/";
 export const WITHSEISMIC_URL = "https://withseismic.com";
