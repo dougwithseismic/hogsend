@@ -32,6 +32,10 @@ import type {
 } from "./feed/index.js";
 import { createFeedClient, createFeedStore } from "./feed/index.js";
 import { createFlagsClient } from "./flags/index.js";
+import {
+  adoptCrossDomainIdentity,
+  installCrossDomainLinker,
+} from "./identity/cross-domain.js";
 import { createIdentityStore } from "./identity/identity-store.js";
 import { resolveStorage } from "./identity/storage.js";
 import { createPreferencesClient } from "./preferences/index.js";
@@ -71,12 +75,18 @@ export function createHogsend(config: HogsendConfig): Hogsend {
     flags: {},
   });
 
+  const storage = resolveStorage(resolved.storage, resolved.cookieDomain);
+
   const identity = createIdentityStore({
     store,
-    ...(resolved.storage ? { storage: resolved.storage } : {}),
+    storage,
     ...(resolved.userId ? { userId: resolved.userId } : {}),
     ...(resolved.userToken ? { userToken: resolved.userToken } : {}),
   });
+
+  // Inbound cross-domain handoff (`?hs_aid=<anonId>`): adopt BEFORE flags,
+  // contact, ref, or attribution fire, and ONLY when the session is anonymous.
+  adoptCrossDomainIdentity(identity);
 
   // Secure-mode refresh: on a 403 carrying the expired-`userToken` signal, the
   // transport calls this once to mint a fresh token, store it, and retry once.
@@ -112,6 +122,7 @@ export function createHogsend(config: HogsendConfig): Hogsend {
     identity,
     flushOnUnload: resolved.flushOnUnload,
     getGroups: () => store.getSnapshot().groups,
+    ...(resolved.stream ? { stream: resolved.stream } : {}),
     ...(resolved.dataLayer?.push
       ? { onCapture: (event, properties) => outboundTap?.(event, properties) }
       : {}),
@@ -348,6 +359,16 @@ export function createHogsend(config: HogsendConfig): Hogsend {
     }, 100);
   }
 
+  // ── Outbound cross-domain link decoration (opt-in) ──
+  if (resolved.crossDomain && resolved.crossDomain.length > 0) {
+    unsubs.push(
+      installCrossDomainLinker({
+        domains: resolved.crossDomain,
+        getAnonId: () => identity.getAnonymousId(),
+      }),
+    );
+  }
+
   // ── GTM/GA4 dataLayer bridge (opt-in; both directions default off) ──
   // Armed before the init auto-captures so an outbound `campaign.arrived`
   // mirror is not missed, and any pre-existing dataLayer entries replay in.
@@ -369,8 +390,8 @@ export function createHogsend(config: HogsendConfig): Hogsend {
   if (resolved.captureRef) autoCaptureRef();
 
   // ── Campaign/ad-click attribution ──
-  // Same storage adapter the identity store resolves (localStorage → memory).
-  const attributionStorage = resolveStorage(resolved.storage);
+  // Same storage adapter the identity store resolves (cookie / localStorage → memory).
+  const attributionStorage = storage;
 
   function readStoredAttribution(): StoredAttribution | null {
     const raw = attributionStorage.get(ATTRIBUTION_STORAGE_KEY);

@@ -52,6 +52,12 @@ export type {
 } from "./flags/index.js";
 export { createFlagsClient } from "./flags/index.js";
 export {
+  CROSS_DOMAIN_PARAM,
+  decorateCrossDomainUrl,
+} from "./identity/cross-domain.js";
+export type { CookieStorageOptions } from "./identity/storage.js";
+export {
+  createCookieStorage,
   createLocalStorage,
   createMemoryStorage,
 } from "./identity/storage.js";

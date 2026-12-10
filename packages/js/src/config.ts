@@ -12,6 +12,9 @@ export interface HogsendGlobal {
   host?: string;
   publishableKey?: string;
   ingestPath?: string;
+  stream?: string;
+  cookieDomain?: string;
+  crossDomain?: string[];
 }
 
 declare global {
@@ -25,6 +28,9 @@ export interface ResolvedConfig {
   userId?: string;
   userToken?: string;
   ingestPath?: string;
+  stream?: string;
+  cookieDomain?: string;
+  crossDomain?: string[];
   fetch?: typeof fetch;
   realtime: NonNullable<HogsendConfig["realtime"]>;
   flushOnUnload: boolean;
@@ -69,6 +75,12 @@ export function resolveConfig(config: HogsendConfig): ResolvedConfig {
     );
   }
 
+  const stream = (config.stream ?? glob.stream)?.trim();
+  const cookieDomain = (config.cookieDomain ?? glob.cookieDomain)?.trim();
+  const crossDomain = (config.crossDomain ?? glob.crossDomain)
+    ?.map((d) => d.trim())
+    .filter(Boolean);
+
   return {
     apiUrl: apiUrl.replace(/\/+$/, ""),
     publishableKey,
@@ -77,6 +89,9 @@ export function resolveConfig(config: HogsendConfig): ResolvedConfig {
     ...((config.ingestPath ?? glob.ingestPath)
       ? { ingestPath: config.ingestPath ?? glob.ingestPath }
       : {}),
+    ...(stream ? { stream } : {}),
+    ...(cookieDomain ? { cookieDomain } : {}),
+    ...(crossDomain && crossDomain.length > 0 ? { crossDomain } : {}),
     ...(config.fetch ? { fetch: config.fetch } : {}),
     realtime: config.realtime ?? "sse",
     flushOnUnload: config.flushOnUnload ?? true,

@@ -29,6 +29,8 @@ export interface QueuedEvent {
    * `groups` map. Association-only; omitted when no groups are set.
    */
   groups?: Record<string, string>;
+  /** Optional stream/site tag attached to `POST /v1/events` payloads. */
+  stream?: string;
 }
 
 export interface QueueOptions {

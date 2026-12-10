@@ -24,6 +24,11 @@ export interface EventSpineOptions {
    */
   getGroups?: () => Record<string, string>;
   /**
+   * Optional stream/site tag forwarded on every `POST /v1/events` payload.
+   * Omitted when unset.
+   */
+  stream?: string;
+  /**
    * Observe every captured event (an outbound tap, e.g. the dataLayer bridge).
    * Fired after enqueue; a throw is swallowed so a tap can never break the
    * telemetry path.
@@ -71,6 +76,7 @@ export function createEventSpine(opts: EventSpineOptions): EventSpine {
         ...(userId && userToken ? { userToken } : {}),
         // Association-only group map; omitted when empty.
         ...(groups && Object.keys(groups).length ? { groups } : {}),
+        ...(opts.stream ? { stream: opts.stream } : {}),
         ...(captureOpts?.idempotencyKey
           ? { idempotencyKey: captureOpts.idempotencyKey }
           : {}),

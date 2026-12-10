@@ -62,6 +62,12 @@ export interface SnippetOptions {
   host?: string;
   userId?: string;
   userToken?: string;
+  /** Stream/site identifier forwarded on every `POST /v1/events` payload. */
+  stream?: string;
+  /** First-party cookie domain for cross-subdomain identity sharing. */
+  cookieDomain?: string;
+  /** Sibling hostnames/domains for opt-in cross-domain link decoration. */
+  crossDomain?: string[];
   /** Capture `$pageview` on boot. Default off. */
   pageview?: boolean;
   /** Mirror captured events onto `window.dataLayer`. Default off. */
@@ -85,7 +91,7 @@ export function readScriptOptions(
 ): SnippetOptions {
   if (!script) return {};
   const d = script.dataset;
-  let host = d.host;
+  let host = d.host || d.apiUrl;
   if (!host && script.src) {
     try {
       host = new URL(script.src).origin;
@@ -93,11 +99,20 @@ export function readScriptOptions(
       /* relative/opaque src: fall through to __HOGSEND__ / origin */
     }
   }
+  const crossDomain = d.crossDomain
+    ? d.crossDomain
+        .split(",")
+        .map((h) => h.trim())
+        .filter(Boolean)
+    : undefined;
   return {
     ...(d.key ? { key: d.key } : {}),
     ...(host ? { host } : {}),
     ...(d.userId ? { userId: d.userId } : {}),
     ...(d.userToken ? { userToken: d.userToken } : {}),
+    ...(d.stream ? { stream: d.stream } : {}),
+    ...(d.cookieDomain ? { cookieDomain: d.cookieDomain } : {}),
+    ...(crossDomain && crossDomain.length > 0 ? { crossDomain } : {}),
     pageview: flag(d.pageview),
     dataLayerPush: d.datalayer === "push" || d.datalayer === "both",
     ...(d.datalayerWatch
@@ -150,6 +165,9 @@ export function bootSnippet(opts: SnippetOptions = {}): HogsendSnippet | null {
     publishableKey: opts.key as string,
     ...(opts.userId ? { userId: opts.userId } : {}),
     ...(opts.userToken ? { userToken: opts.userToken } : {}),
+    ...(opts.stream ? { stream: opts.stream } : {}),
+    ...(opts.cookieDomain ? { cookieDomain: opts.cookieDomain } : {}),
+    ...(opts.crossDomain?.length ? { crossDomain: opts.crossDomain } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     ...(dataLayer ? { dataLayer } : {}),
     // Cannot set Authorization on EventSource from a browser; poll works.

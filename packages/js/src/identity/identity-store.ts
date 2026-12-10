@@ -14,6 +14,8 @@ export const ANON_ID_KEY = "hs_anon_id";
 export interface IdentityStoreOptions {
   store: Store<HogsendState>;
   storage?: StorageAdapter;
+  /** First-party cookie domain (used when no explicit `storage` is passed). */
+  cookieDomain?: string;
   /** Known user id from config (optional). */
   userId?: string;
   /**
@@ -52,6 +54,12 @@ export interface IdentityStore {
   isIdentified(): boolean;
   /** Bind a known user id (anon→known fold happens server-side). */
   setUserId(userId: string): void;
+  /**
+   * Adopt an inbound anonymous id (e.g. from cross-domain `?hs_aid=…`).
+   * No-ops if the current session is already identified — never clobbers a
+   * known user.
+   */
+  setAnonymousId(anonId: string): void;
   /** Record the canonical contact key returned by an ingest 202. */
   setContactKey(contactKey: string): void;
   /** Logout: mint a new anon id, drop the known id + contact key. */
@@ -77,7 +85,7 @@ function readSlice(
 
 /** Create an identity store seeded from storage + config. */
 export function createIdentityStore(opts: IdentityStoreOptions): IdentityStore {
-  const storage = resolveStorage(opts.storage);
+  const storage = resolveStorage(opts.storage, opts.cookieDomain);
   const initialUserId = opts.userId ?? null;
   let userToken = opts.userToken ?? null;
   const slice = readSlice(storage, initialUserId);
@@ -114,6 +122,11 @@ export function createIdentityStore(opts: IdentityStoreOptions): IdentityStore {
     isIdentified: () => current().identified,
     setUserId: (userId) => {
       patch({ userId, distinctId: userId, identified: true });
+    },
+    setAnonymousId: (nextAnonId) => {
+      if (current().identified) return;
+      storage.set(ANON_ID_KEY, nextAnonId);
+      patch({ distinctId: nextAnonId });
     },
     setContactKey: (contactKey) => {
       patch({ contactKey });
