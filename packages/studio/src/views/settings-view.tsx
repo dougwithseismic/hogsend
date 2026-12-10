@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound, Plus } from "lucide-react";
+import { Copy, KeyRound, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import {
   EmptyState,
@@ -40,13 +40,30 @@ import {
   listApiKeys,
   putFxSetting,
   qk,
+  type RotatedApiKey,
   revokeApiKey,
+  rotateApiKey,
 } from "@/lib/admin-api";
 import { ApiError } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 
 type Scope = "read" | "journey-admin" | "full-admin";
 const SCOPES: Scope[] = ["read", "journey-admin", "full-admin"];
+
+const GRACE_PERIOD_OPTIONS: Array<{ seconds: number; label: string }> = [
+  { seconds: 0, label: "Immediate (expire old key now)" },
+  { seconds: 3600, label: "1 hour" },
+  { seconds: 86400, label: "24 hours (default)" },
+  { seconds: 604800, label: "7 days" },
+];
+
+type RevealedKey = {
+  key: string;
+  title: string;
+  description: string;
+  rotatedFromExpiresAt?: string;
+  rotatedImmediately?: boolean;
+};
 
 // ~20 majors — the reporting currencies the dropdown offers. Anything more
 // exotic stays configurable via env/API; the card is the common path.
@@ -305,24 +322,55 @@ export function SettingsView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<Scope[]>(["read"]);
-  const [createdKey, setCreatedKey] = useState<CreatedApiKey | null>(null);
+  const [revealedKey, setRevealedKey] = useState<RevealedKey | null>(null);
+  const [rotateTarget, setRotateTarget] = useState<ApiKey | null>(null);
+  const [gracePeriodSeconds, setGracePeriodSeconds] = useState<number>(86400);
   const [revokeTarget, setRevokeTarget] = useState<ApiKey | null>(null);
 
   const query = useQuery({ queryKey: qk.apiKeys, queryFn: listApiKeys });
 
   const create = useMutation({
     mutationFn: () => createApiKey({ name: name.trim(), scopes }),
-    onSuccess: (res) => {
+    onSuccess: (res: CreatedApiKey) => {
       setCreateOpen(false);
       setName("");
       setScopes(["read"]);
-      setCreatedKey(res);
+      setRevealedKey({
+        key: res.key,
+        title: "API key created",
+        description: "Copy this key now — it will not be shown again.",
+      });
       void queryClient.invalidateQueries({ queryKey: qk.apiKeys });
     },
     onError: (error) => {
       toast({
         variant: "error",
         title: "Could not create key",
+        description:
+          error instanceof ApiError ? error.message : "Unexpected error.",
+      });
+    },
+  });
+
+  const rotate = useMutation({
+    mutationFn: ({ id, grace }: { id: string; grace: number }) =>
+      rotateApiKey(id, { gracePeriodSeconds: grace }),
+    onSuccess: (res: RotatedApiKey, vars) => {
+      setRotateTarget(null);
+      setRevealedKey({
+        key: res.key,
+        title: "API key rotated",
+        description:
+          "Copy your replacement key now — it will not be shown again.",
+        rotatedFromExpiresAt: res.rotatedFrom.expiresAt,
+        rotatedImmediately: vars.grace === 0,
+      });
+      void queryClient.invalidateQueries({ queryKey: qk.apiKeys });
+    },
+    onError: (error) => {
+      toast({
+        variant: "error",
+        title: "Rotation failed",
         description:
           error instanceof ApiError ? error.message : "Unexpected error.",
       });
@@ -427,23 +475,43 @@ export function SettingsView() {
                       {revoked ? (
                         <Badge variant="destructive">Revoked</Badge>
                       ) : (
-                        <Badge
-                          variant="outline"
-                          className="border-white/15 bg-white/[0.06] text-white/80"
-                        >
-                          Active
-                        </Badge>
+                        <div className="flex flex-col items-start gap-0.5">
+                          <Badge
+                            variant="outline"
+                            className="border-white/15 bg-white/[0.06] text-white/80"
+                          >
+                            Active
+                          </Badge>
+                          {key.expiresAt ? (
+                            <span className="text-[11px] text-amber-400/90">
+                              Expires {formatDateTime(key.expiresAt)}
+                            </span>
+                          ) : null}
+                        </div>
                       )}
                     </TableCell>
                     <TableCell className="text-right">
                       {!revoked ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setRevokeTarget(key)}
-                        >
-                          Revoke
-                        </Button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setGracePeriodSeconds(86400);
+                              setRotateTarget(key);
+                            }}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            Rotate
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setRevokeTarget(key)}
+                          >
+                            Revoke
+                          </Button>
+                        </div>
                       ) : null}
                     </TableCell>
                   </TableRow>
@@ -508,30 +576,96 @@ export function SettingsView() {
         </div>
       </Dialog>
 
-      {/* One-time secret reveal */}
+      {/* Rotate key dialog */}
       <Dialog
-        open={createdKey !== null}
-        onClose={() => setCreatedKey(null)}
-        title="API key created"
-        description="Copy this key now — it will not be shown again."
-        footer={<Button onClick={() => setCreatedKey(null)}>Done</Button>}
+        open={rotateTarget !== null}
+        onClose={() => setRotateTarget(null)}
+        title="Rotate API key"
+        description={
+          rotateTarget
+            ? `Mint a replacement for "${rotateTarget.name}" (${rotateTarget.keyPrefix}…) with the same scopes.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setRotateTarget(null)}
+              disabled={rotate.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() =>
+                rotateTarget &&
+                rotate.mutate({
+                  id: rotateTarget.id,
+                  grace: gracePeriodSeconds,
+                })
+              }
+              disabled={rotate.isPending}
+            >
+              {rotate.isPending ? "Rotating…" : "Rotate key"}
+            </Button>
+          </>
+        }
       >
-        {createdKey ? (
-          <div className="space-y-2">
-            <Label>Secret key</Label>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 break-all rounded-md border border-hairline-faint bg-white/[0.04] px-3 py-2 font-mono text-xs text-white/90">
-                {createdKey.key}
-              </code>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => copyKey(createdKey.key)}
-                aria-label="Copy key"
-              >
-                <Copy className="h-4 w-4" />
-              </Button>
+        <div className="space-y-1.5">
+          <Label htmlFor="rotate-grace-period">
+            Grace period for existing key
+          </Label>
+          <Select
+            id="rotate-grace-period"
+            value={String(gracePeriodSeconds)}
+            onChange={(e) => setGracePeriodSeconds(Number(e.target.value))}
+            disabled={rotate.isPending}
+          >
+            {GRACE_PERIOD_OPTIONS.map((opt) => (
+              <option key={opt.seconds} value={String(opt.seconds)}>
+                {opt.label}
+              </option>
+            ))}
+          </Select>
+          <p className="text-xs text-white/55">
+            Running deployments keep working with the old key until the grace
+            window ends.
+          </p>
+        </div>
+      </Dialog>
+
+      {/* One-time secret reveal (used for both Create and Rotate) */}
+      <Dialog
+        open={revealedKey !== null}
+        onClose={() => setRevealedKey(null)}
+        title={revealedKey?.title ?? "API key created"}
+        description={revealedKey?.description}
+        footer={<Button onClick={() => setRevealedKey(null)}>Done</Button>}
+      >
+        {revealedKey ? (
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <Label>Secret key</Label>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 break-all rounded-md border border-hairline-faint bg-white/[0.04] px-3 py-2 font-mono text-xs text-white/90">
+                  {revealedKey.key}
+                </code>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => copyKey(revealedKey.key)}
+                  aria-label="Copy key"
+                >
+                  <Copy className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
+            {revealedKey.rotatedFromExpiresAt ? (
+              <div className="rounded-md border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                {revealedKey.rotatedImmediately
+                  ? "The previous key was expired immediately."
+                  : `The previous key will stay active until ${formatDateTime(revealedKey.rotatedFromExpiresAt)}.`}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </Dialog>

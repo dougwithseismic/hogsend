@@ -1,5 +1,7 @@
 import type {
   AdminGroupDetail,
+  AlertHistoryEntry,
+  AlertRule,
   ApiKey,
   AttributionRow,
   BlueprintDetail,
@@ -52,6 +54,7 @@ import type {
   TemplatePreview,
   TemplateReport,
   TimelineEntry,
+  WebhookEndpoint,
 } from "./admin-api";
 
 /**
@@ -79,6 +82,9 @@ type DemoState = {
   events: EventListItem[];
   flags: Flag[];
   suppressions: Suppression[];
+  webhooks: WebhookEndpoint[];
+  alertRules: AlertRule[];
+  alertHistory: AlertHistoryEntry[];
   apiKeys: ApiKey[];
   blueprints: BlueprintListItem[];
   campaigns: Campaign[];
@@ -952,6 +958,117 @@ function createInitialState(): DemoState {
     }
   }
 
+  const webhooks: WebhookEndpoint[] = [
+    {
+      id: "wh_01",
+      url: "https://api.forgeline.dev/hooks/hogsend-events",
+      description: "Primary lifecycle event sink for billing & CRM sync",
+      eventTypes: [
+        "contact.created",
+        "contact.unsubscribed",
+        "email.delivered",
+        "email.bounced",
+        "email.complained",
+        "journey.completed",
+      ],
+      secretPrefix: "whsec_4f9a2c",
+      kind: "webhook",
+      config: null,
+      status: "enabled",
+      organizationId: null,
+      lastDeliveryAt: isoAgo(7),
+      createdAt: isoAgo(60 * 24 * 30),
+      updatedAt: isoAgo(7),
+    },
+    {
+      id: "wh_02",
+      url: "https://staging.forgeline.dev/hooks/hogsend",
+      description: "Staging replay target (paused outside release windows)",
+      eventTypes: ["email.bounced", "email.complained", "referral.converted"],
+      secretPrefix: "whsec_91bc0e",
+      kind: "webhook",
+      config: null,
+      status: "disabled",
+      organizationId: null,
+      lastDeliveryAt: isoAgo(60 * 48),
+      createdAt: isoAgo(60 * 24 * 12),
+      updatedAt: isoAgo(60 * 48),
+    },
+  ];
+
+  const alertRules: AlertRule[] = [
+    {
+      id: "alr_01",
+      name: "Bounce rate spike",
+      type: "bounce_rate_exceeded",
+      threshold: { rate: 0.05, windowMinutes: 60 },
+      channel: "slack",
+      channelConfig: {
+        webhookUrl: "https://hooks.slack.com/services/T000/B000/forgeline-ops",
+      },
+      enabled: true,
+      cooldownMinutes: 60,
+      lastFiredAt: isoAgo(60 * 26),
+      createdAt: isoAgo(60 * 24 * 20),
+      updatedAt: isoAgo(60 * 26),
+    },
+    {
+      id: "alr_02",
+      name: "Journey failures",
+      type: "journey_failure_spike",
+      threshold: { count: 5, windowMinutes: 30 },
+      channel: "webhook",
+      channelConfig: {
+        url: "https://api.forgeline.dev/ops/pagerduty-bridge",
+      },
+      enabled: true,
+      cooldownMinutes: 30,
+      lastFiredAt: isoAgo(60 * 8),
+      createdAt: isoAgo(60 * 24 * 18),
+      updatedAt: isoAgo(60 * 8),
+    },
+    {
+      id: "alr_03",
+      name: "Complaint rate guard",
+      type: "high_complaint_rate",
+      threshold: { rate: 0.01, windowMinutes: 60 },
+      channel: "email",
+      channelConfig: { to: "ops@forgeline.dev" },
+      enabled: false,
+      cooldownMinutes: 120,
+      lastFiredAt: null,
+      createdAt: isoAgo(60 * 24 * 10),
+      updatedAt: isoAgo(60 * 24 * 5),
+    },
+  ];
+
+  const alertHistory: AlertHistoryEntry[] = [
+    {
+      id: "alh_01",
+      alertRuleId: "alr_02",
+      payload: { failures: 6, threshold: 5, windowMinutes: 30 },
+      deliveryStatus: "sent",
+      error: null,
+      createdAt: isoAgo(60 * 8),
+    },
+    {
+      id: "alh_02",
+      alertRuleId: "alr_01",
+      payload: { bounced: 14, total: 240, rate: 0.0583, threshold: 0.05 },
+      deliveryStatus: "sent",
+      error: null,
+      createdAt: isoAgo(60 * 26),
+    },
+    {
+      id: "alh_03",
+      alertRuleId: "alr_02",
+      payload: { failures: 5, threshold: 5, windowMinutes: 30 },
+      deliveryStatus: "failed",
+      error: "HTTP 502 from pagerduty-bridge",
+      createdAt: isoAgo(60 * 74),
+    },
+  ];
+
   return {
     journeys,
     buckets,
@@ -961,6 +1078,9 @@ function createInitialState(): DemoState {
     events,
     flags,
     suppressions,
+    webhooks,
+    alertRules,
+    alertHistory,
     apiKeys,
     blueprints,
     campaigns,
@@ -3201,13 +3321,300 @@ export async function handleDemoRequest<T>(
     return { lists } as T;
   }
   if (clean === "/v1/admin/suppressions") {
+    const type = typeof query?.type === "string" ? query.type : undefined;
+    const filtered = state.suppressions.filter((s) => {
+      if (type === "bounced") return s.bounceCount > 0;
+      if (type === "unsubscribed") return s.unsubscribedAll;
+      if (type === "complained") return s.suppressed && s.bounceCount === 0;
+      return true;
+    });
     return {
-      suppressions: state.suppressions,
-      total: state.suppressions.length,
+      suppressions: filtered,
+      total: filtered.length,
       limit: 200,
       offset: 0,
     } as T;
   }
+  if (clean === "/v1/admin/suppressions/import" && m === "POST") {
+    const b = (body ?? {}) as {
+      format?: "csv" | "json";
+      data?: string;
+      fileName?: string;
+    };
+    const rawData = typeof b.data === "string" ? b.data : "";
+    const parsedRows: Array<{
+      email: string;
+      reason?: string;
+      externalId?: string;
+    }> = [];
+    if (b.format === "json") {
+      try {
+        const arr = JSON.parse(rawData) as Array<{
+          email?: string;
+          reason?: string;
+          externalId?: string;
+        }>;
+        if (Array.isArray(arr)) {
+          for (const row of arr) {
+            if (row?.email?.trim()) {
+              parsedRows.push({
+                email: row.email.trim().toLowerCase(),
+                reason: row.reason?.trim().toLowerCase(),
+                externalId: row.externalId?.trim(),
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed JSON in demo mock
+      }
+    } else {
+      const lines = rawData
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length > 0) {
+        const firstCols = (lines[0] ?? "")
+          .split(",")
+          .map((c) => c.trim().toLowerCase());
+        const hasHeader = firstCols.includes("email");
+        const emailIdx = hasHeader ? firstCols.indexOf("email") : 0;
+        const reasonIdx = hasHeader ? firstCols.indexOf("reason") : 1;
+        const extIdx = hasHeader ? firstCols.indexOf("externalid") : 2;
+        const dataLines = hasHeader ? lines.slice(1) : lines;
+        for (const line of dataLines) {
+          const cols = line.split(",").map((c) => c.trim());
+          const email = cols[emailIdx]?.toLowerCase();
+          if (email?.includes("@")) {
+            parsedRows.push({
+              email,
+              reason:
+                reasonIdx >= 0 ? cols[reasonIdx]?.toLowerCase() : undefined,
+              externalId: extIdx >= 0 ? cols[extIdx] || undefined : undefined,
+            });
+          }
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const row of parsedRows) {
+      const reason =
+        row.reason === "bounced" ||
+        row.reason === "complained" ||
+        row.reason === "unsubscribed"
+          ? row.reason
+          : "unsubscribed";
+      const existing = state.suppressions.find((s) => s.email === row.email);
+      if (existing) {
+        if (reason === "unsubscribed") existing.unsubscribedAll = true;
+        if (reason === "bounced") {
+          existing.suppressed = true;
+          existing.suppressedAt = nowIso;
+          existing.bounceCount = Math.max(existing.bounceCount, 1);
+          existing.lastBounceAt = nowIso;
+        }
+        if (reason === "complained") {
+          existing.suppressed = true;
+          existing.suppressedAt = nowIso;
+        }
+      } else {
+        state.suppressions.unshift({
+          id: `sup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          userId: row.externalId || row.email,
+          email: row.email,
+          unsubscribedAll: reason === "unsubscribed",
+          suppressed: reason === "bounced" || reason === "complained",
+          bounceCount: reason === "bounced" ? 1 : 0,
+          categories: {},
+          suppressedAt:
+            reason === "bounced" || reason === "complained" ? nowIso : null,
+          lastBounceAt: reason === "bounced" ? nowIso : null,
+        });
+      }
+    }
+
+    return {
+      jobId: `imp_demo_${Date.now()}`,
+      status: "completed",
+    } as T;
+  }
+
+  // Outbound webhooks
+  if (clean === "/v1/admin/webhooks") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as {
+        url?: string;
+        description?: string;
+        eventTypes?: string[];
+        disabled?: boolean;
+        kind?: string;
+        config?: Record<string, unknown> | null;
+      };
+      const kind = b.kind ?? "webhook";
+      const nowIso = new Date().toISOString();
+      const rand = Math.random().toString(36).slice(2, 10);
+      const secret =
+        kind === "webhook"
+          ? `whsec_demo_${rand}_${Date.now().toString(36)}`
+          : undefined;
+      const created: WebhookEndpoint = {
+        id: `wh_${Date.now()}_${rand.slice(0, 4)}`,
+        url: b.url ?? "https://example.com/webhook",
+        description: b.description ?? null,
+        eventTypes: b.eventTypes ?? ["email.delivered"],
+        secretPrefix: secret ? secret.slice(0, 12) : null,
+        kind,
+        config: b.config ?? null,
+        status: b.disabled ? "disabled" : "enabled",
+        organizationId: null,
+        lastDeliveryAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      state.webhooks.unshift(created);
+      return (secret ? { ...created, secret } : created) as T;
+    }
+    return {
+      endpoints: state.webhooks,
+      total: state.webhooks.length,
+      limit: 100,
+      offset: 0,
+    } as T;
+  }
+  const whRotateMatch = clean.match(
+    /^\/v1\/admin\/webhooks\/([^/]+)\/rotate-secret$/,
+  );
+  if (whRotateMatch && m === "POST") {
+    const id = decodeURIComponent(whRotateMatch[1] ?? "");
+    const ep = state.webhooks.find((w) => w.id === id);
+    const secret = `whsec_rot_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+    const secretPrefix = secret.slice(0, 12);
+    if (ep) {
+      ep.secretPrefix = secretPrefix;
+      ep.updatedAt = new Date().toISOString();
+    }
+    return { id, secret, secretPrefix } as T;
+  }
+  const whTestMatch = clean.match(/^\/v1\/admin\/webhooks\/([^/]+)\/test$/);
+  if (whTestMatch && m === "POST") {
+    const id = decodeURIComponent(whTestMatch[1] ?? "");
+    const ep = state.webhooks.find((w) => w.id === id);
+    if (ep) {
+      ep.lastDeliveryAt = new Date().toISOString();
+    }
+    return { enqueued: true, eventType: "webhook.test" } as T;
+  }
+  const whIdMatch = clean.match(/^\/v1\/admin\/webhooks\/([^/]+)$/);
+  if (whIdMatch) {
+    const id = decodeURIComponent(whIdMatch[1] ?? "");
+    const idx = state.webhooks.findIndex((w) => w.id === id);
+    const ep = idx >= 0 ? state.webhooks[idx] : undefined;
+    if (m === "GET" && ep) {
+      return ep as T;
+    }
+    if (m === "PATCH" && ep && body && typeof body === "object") {
+      const b = body as {
+        url?: string;
+        description?: string | null;
+        eventTypes?: string[];
+        disabled?: boolean;
+        kind?: string;
+        config?: Record<string, unknown> | null;
+      };
+      if (b.url !== undefined) ep.url = b.url;
+      if (b.description !== undefined) ep.description = b.description;
+      if (b.eventTypes !== undefined) ep.eventTypes = b.eventTypes;
+      if (b.disabled !== undefined) {
+        ep.status = b.disabled ? "disabled" : "enabled";
+      }
+      if (b.kind !== undefined) ep.kind = b.kind;
+      if (b.config !== undefined) ep.config = b.config;
+      ep.updatedAt = new Date().toISOString();
+      return ep as T;
+    }
+    if (m === "DELETE") {
+      if (idx >= 0) state.webhooks.splice(idx, 1);
+      return { deleted: true } as T;
+    }
+  }
+
+  // Alerts (rules & history)
+  if (clean === "/v1/admin/alerts/rules") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as {
+        name?: string;
+        type?: string;
+        threshold?: Record<string, number>;
+        channel?: string;
+        channelConfig?: Record<string, string>;
+        cooldownMinutes?: number;
+      };
+      const nowIso = new Date().toISOString();
+      const created: AlertRule = {
+        id: `alr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: b.name ?? "Alert rule",
+        type: b.type ?? "bounce_rate_exceeded",
+        threshold: b.threshold ?? { rate: 0.05, windowMinutes: 60 },
+        channel: b.channel ?? "webhook",
+        channelConfig: b.channelConfig ?? {},
+        enabled: true,
+        cooldownMinutes: b.cooldownMinutes ?? 60,
+        lastFiredAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      state.alertRules.unshift(created);
+      return { rule: created } as T;
+    }
+    return {
+      rules: state.alertRules,
+      total: state.alertRules.length,
+      limit: 100,
+      offset: 0,
+    } as T;
+  }
+  const alertRuleMatch = clean.match(/^\/v1\/admin\/alerts\/rules\/([^/]+)$/);
+  if (alertRuleMatch) {
+    const id = decodeURIComponent(alertRuleMatch[1] ?? "");
+    const idx = state.alertRules.findIndex((r) => r.id === id);
+    const rule = idx >= 0 ? state.alertRules[idx] : undefined;
+    if (m === "PATCH" && rule && body && typeof body === "object") {
+      const b = body as {
+        name?: string;
+        threshold?: Record<string, number>;
+        channelConfig?: Record<string, string>;
+        enabled?: boolean;
+        cooldownMinutes?: number;
+      };
+      if (b.name !== undefined) rule.name = b.name;
+      if (b.threshold !== undefined) rule.threshold = b.threshold;
+      if (b.channelConfig !== undefined) rule.channelConfig = b.channelConfig;
+      if (b.enabled !== undefined) rule.enabled = b.enabled;
+      if (b.cooldownMinutes !== undefined) {
+        rule.cooldownMinutes = b.cooldownMinutes;
+      }
+      rule.updatedAt = new Date().toISOString();
+      return { rule } as T;
+    }
+    if (m === "DELETE") {
+      if (idx >= 0) state.alertRules.splice(idx, 1);
+      return { deleted: true } as T;
+    }
+  }
+  if (clean === "/v1/admin/alerts/history") {
+    const ruleId = typeof query?.ruleId === "string" ? query.ruleId : undefined;
+    const filtered = ruleId
+      ? state.alertHistory.filter((h) => h.alertRuleId === ruleId)
+      : state.alertHistory;
+    return {
+      history: filtered,
+      total: filtered.length,
+      limit: 100,
+      offset: 0,
+    } as T;
+  }
+
   if (clean === "/v1/admin/api-keys") {
     if (m === "POST" && body && typeof body === "object") {
       const b = body as { name?: string; scopes?: string[] };
@@ -3230,6 +3637,55 @@ export async function handleDemoRequest<T>(
       total: state.apiKeys.length,
       limit: 100,
       offset: 0,
+    } as T;
+  }
+  const keyRotateMatch = clean.match(
+    /^\/v1\/admin\/api-keys\/([^/]+)\/rotate$/,
+  );
+  if (keyRotateMatch && m === "POST") {
+    const id = decodeURIComponent(keyRotateMatch[1] ?? "");
+    const old = state.apiKeys.find((x) => x.id === id && x.revokedAt === null);
+    const b = (body ?? {}) as {
+      gracePeriodSeconds?: number;
+      expiresAt?: string;
+    };
+    const graceSeconds = b.gracePeriodSeconds ?? 24 * 60 * 60;
+    const now = new Date();
+    const graceEnd = new Date(now.getTime() + graceSeconds * 1000);
+    const oldExistingExpiry = old?.expiresAt ? new Date(old.expiresAt) : null;
+    const oldExpiresAt = (
+      oldExistingExpiry && oldExistingExpiry < graceEnd
+        ? oldExistingExpiry
+        : graceEnd
+    ).toISOString();
+    if (old) {
+      old.expiresAt = oldExpiresAt;
+    }
+    const publishable = old?.keyPrefix.startsWith("pk_") ?? false;
+    const rand = Math.random().toString(36).slice(2, 6);
+    const prefix = publishable ? `pk_demo_${rand}` : `hsk_demo_${rand}`;
+    const rawKey = `${prefix}_rotated_${Date.now().toString(36)}`;
+    const created: ApiKey = {
+      id: `key_${Date.now()}_${rand}`,
+      name: old?.name ?? "Rotated key",
+      keyPrefix: prefix,
+      scopes: old ? [...old.scopes] : ["read"],
+      streamId: old?.streamId ?? null,
+      createdBy: "demo@forgeline.dev",
+      lastUsedAt: null,
+      revokedAt: null,
+      expiresAt: b.expiresAt ?? null,
+      createdAt: now.toISOString(),
+    };
+    state.apiKeys.unshift(created);
+    return {
+      ...created,
+      key: rawKey,
+      allowedOrigins: null,
+      rotatedFrom: {
+        id: old?.id ?? id,
+        expiresAt: oldExpiresAt,
+      },
     } as T;
   }
   const keyRevokeMatch = clean.match(/^\/v1\/admin\/api-keys\/([^/]+)$/);

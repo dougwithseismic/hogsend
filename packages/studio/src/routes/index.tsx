@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/layout/app-shell";
 import { config } from "@/lib/config";
+import { AlertsView } from "@/views/alerts-view";
 import { BlueprintDetailView } from "@/views/blueprint-detail-view";
 import { BucketsView } from "@/views/buckets-view";
 import { CampaignDetailView } from "@/views/campaign-detail-view";
@@ -31,6 +32,7 @@ import { SetupView } from "@/views/setup-view";
 import { StreamsView } from "@/views/streams-view";
 import { SuppressionsView } from "@/views/suppressions-view";
 import { TemplatesView } from "@/views/templates-view";
+import { WebhooksView } from "@/views/webhooks-view";
 
 const rootRoute = createRootRoute({
   component: AppShell,
@@ -222,6 +224,18 @@ const suppressionsRoute = createRoute({
   component: SuppressionsView,
 });
 
+const webhooksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/webhooks",
+  component: WebhooksView,
+});
+
+const alertsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/alerts",
+  component: AlertsView,
+});
+
 const integrationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/integrations",
@@ -265,6 +279,8 @@ const routeTree = rootRoute.addChildren([
   referralDetailRoute,
   contactsRoute,
   suppressionsRoute,
+  webhooksRoute,
+  alertsRoute,
   integrationsRoute,
   setupRoute,
   settingsRoute,
