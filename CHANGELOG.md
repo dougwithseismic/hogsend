@@ -4,6 +4,13 @@ All user-visible changes to Hogsend, newest first.
 
 ## 2026-12-10
 
+### Interactive Contacts, Groups & Ops Workbench in Studio (PRDs 20 & 23) · New
+- Create, edit, merge, and delete contacts right from Studio, including custom JSON properties and identity conflict previews.
+- Create, edit, and delete Groups (`company`, `workspace`, `team`, etc.) and add or remove contact members with roles directly in Studio, backed by new `/v1/admin/groups` write APIs.
+- Manage Outbound Webhooks end to end in Studio (`/webhooks`) with a 35-event picker, test-fire button, enable/disable toggle, and one-time signing secret rotation.
+- Configure Alert Rules and inspect Alert History (`/alerts`), add or CSV-import Suppressions (`/suppressions`), and rotate API keys with configurable grace periods right in Settings (`/settings`).
+- Try it: Studio → Contacts, Groups, Webhooks (`/webhooks`), Alerts (`/alerts`), Suppressions, or Settings.
+
 ### Cross-site identity & universal stream tagging in `@hogsend/js` (PRD 19) · New
 - Share anonymous and identified sessions across subdomains (`*.yourdomain.com`) with first-party cookie storage (`cookieDomain` / `data-cookie-domain`).
 - Stitch visitors seamlessly across sibling root domains (`siteA.com` → `siteB.com`) with opt-in cross-domain link decoration (`crossDomain` / `data-cross-domain`), automatically stripping `?hs_aid=` on arrival and never overwriting an already-identified user.
