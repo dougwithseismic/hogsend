@@ -1,20 +1,23 @@
 import { contacts } from "@hogsend/db";
-import { sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { emitAccountUnlinked } from "../account-link-emit.js";
 import { ingestAccountUnlinked } from "../account-link-ingest.js";
 import { createLogger } from "../logger.js";
 import {
   ensureIdentityAliases,
   findByKey,
+  findByKeyViaAlias,
   keysAnotherContact,
   resolveByContactId,
 } from "./aliases.js";
 import { adoptOrphanHistory } from "./folds.js";
 import { fillInLink, mergeContacts } from "./merge.js";
 import { contactKey, normalizeEmail, stripNulls } from "./serialization.js";
+import { hasOrphanHistory } from "./subject-tables.js";
 import {
   ALL_IDENTITY_KINDS,
   type ContactRow,
+  type Kind,
   type MergedLinkUnlink,
   PublishableAnonymousMergeError,
   type ResolveContactOptions,
@@ -95,13 +98,6 @@ export async function resolveContactShared(
         "never both — no precedence rule exists",
     );
   }
-  if (opts.policy?.allowMerge === "never-identified-pair") {
-    throw new Error(
-      'ResolvePolicy.allowMerge "never-identified-pair" is reserved and not ' +
-        "implemented yet — no caller may select it (see the ResolvePolicy " +
-        "docblock for the shared-browser harm it will eventually prevent)",
-    );
-  }
   const policy: ResolvePolicy = opts.policy ?? {
     create:
       opts.refuseCreateWithKey !== undefined ? "refuse-on-miss" : "on-miss",
@@ -160,146 +156,423 @@ export async function resolveContactShared(
   const patch = contactProperties ?? {};
   const hasPatch = Object.keys(patch).length > 0;
 
-  const committed = await db.transaction(async (tx) => {
-    // (−1) ENGINE-INTERNAL PROVENANCE PIN. A uuid-shaped `contactId` from a
-    // trusted internal re-emit pins resolution to that exact row (no value-key
-    // probe, no mint), so a contact's own canonical key round-tripping back as a
-    // `userId` folds into it instead of minting a phantom `external_id` twin.
-    // Gated on `!clamped` (mutually exclusive with the publishable
-    // clamp — a clamped pk_ write can never carry provenance) so it is never an
-    // attacker-reachable path. Runs BEFORE the value-key advisory locks: the pin
-    // serializes on the concrete row PK via `FOR UPDATE`, not on value locks.
-    if (contactId && UUID_REGEX.test(contactId) && !clamped) {
-      return resolveByContactId(tx, contactId, { patch, hasPatch });
-    }
-
-    // (0) Advisory locks per key — serialize concurrent resolves on the same
-    // identity so the INSERT race can't mint duplicates. Sorted to keep a stable
-    // acquisition order across callers (deadlock-safe).
-    const lockArgs = keys
-      .map((k) => `${k.kind}:${k.value}`)
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    for (const arg of lockArgs) {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${arg}))`);
-    }
-
-    // (1) Resolve every provided key to its owning live contact (alias-aware).
-    const matched = await Promise.all(keys.map((k) => findByKey(tx, k)));
-
-    const distinct = new Map<string, ContactRow>();
-    for (const row of matched) {
-      if (row) distinct.set(row.id, row);
-    }
-    const candidates = [...distinct.values()];
-
-    // --- CASE: create (no existing row) ---
-    if (candidates.length === 0) {
-      // --- ARM: refuse (D1) --- Observation is not identity: a caller that
-      // opted out of minting gets `id: null` and the key it supplied, and NO
-      // `contacts` row is written. The event still stores under this key
-      // (D2) — and a later identify ADOPTS that history, so nothing is
-      // orphaned by the refusal. TWO arms do that adoption, and which one runs
-      // depends on whether a contact already exists by the time the anon id
-      // arrives: the create arm below when the identify supplies both keys at
-      // once, and `fillInLink` when identity was folded server-side first (the
-      // shape the docs sign-in produces). Both are gated on the anon key not
-      // naming another contact.
-      if (policy.create !== "on-miss") {
-        if (refuseWithKey === undefined) {
-          // Unreachable: `refuse-on-miss` enters only through
-          // `resolveContactNoCreate`, whose D8 precondition already threw when
-          // neither `userId` nor `anonymousId` was supplied. Narrows without a
-          // cast.
-          throw new Error(
-            "refuse-on-miss resolve without a derivable refusal key",
-          );
+  // --- LOCK-FREE WARM FAST PATH (PRD 12 B1) ---
+  // Returning traffic (95%+ of ingest calls) carries already-known keys, no
+  // property patch, and no first-touch provenance to stamp. Probe `contact_aliases`
+  // lock-free first: when every supplied key resolves to the SAME live row, all
+  // dual-write columns for supplied kinds are already populated, and no orphan
+  // history awaits adoption, touch `last_seen_at` with an optimistic
+  // `deleted_at IS NULL` predicate and skip `BEGIN` / `pg_advisory_xact_lock` /
+  // `ensureIdentityAliases` / `COMMIT` entirely. On ANY miss, change, orphan, or
+  // concurrent soft-delete (0 rows updated), fall straight through to the
+  // transactional advisory-locked path which re-probes under lock.
+  let fastResolved: ResolveContactSharedResult | null = null;
+  if (!contactId && !hasPatch) {
+    const fastMatched = await Promise.all(
+      keys.map((k) => findByKeyViaAlias(db, k)),
+    );
+    if (fastMatched.every((row): row is ContactRow => row !== null)) {
+      const fastDistinct = new Map<string, ContactRow>();
+      for (const row of fastMatched) {
+        fastDistinct.set(row.id, row);
+      }
+      if (fastDistinct.size === 1) {
+        const single = fastMatched[0];
+        if (single) {
+          if (clamped && (single.externalId || single.email)) {
+            throw new PublishableAnonymousMergeError();
+          }
+          const needsSourceStamp = Boolean(source && !single.source);
+          const columnsPopulated =
+            (!userId || single.externalId != null) &&
+            (!email || single.email != null) &&
+            (!anonymousId || single.anonymousId != null) &&
+            (!discordId || single.discordId != null);
+          if (!needsSourceStamp && columnsPopulated) {
+            const resolvedKey = contactKey(single);
+            const hasOrphans = await hasOrphanHistory(db, resolvedKey);
+            if (!hasOrphans) {
+              const now = new Date();
+              const touched = await db
+                .update(contacts)
+                .set({ lastSeenAt: now, updatedAt: now })
+                .where(
+                  and(eq(contacts.id, single.id), isNull(contacts.deletedAt)),
+                )
+                .returning({ id: contacts.id });
+              if (touched.length > 0) {
+                fastResolved = {
+                  id: single.id,
+                  resolvedKey,
+                  created: false,
+                  linked: true,
+                  merged: false,
+                };
+              }
+            }
+          }
         }
+      }
+    }
+  }
+
+  const committed: ResolveContactSharedResult =
+    fastResolved ??
+    (await db.transaction(async (tx) => {
+      // (−1) ENGINE-INTERNAL PROVENANCE PIN. A uuid-shaped `contactId` from a
+      // trusted internal re-emit pins resolution to that exact row (no value-key
+      // probe, no mint), so a contact's own canonical key round-tripping back as a
+      // `userId` folds into it instead of minting a phantom `external_id` twin.
+      // Gated on `!clamped` (mutually exclusive with the publishable
+      // clamp — a clamped pk_ write can never carry provenance) so it is never an
+      // attacker-reachable path. Runs BEFORE the value-key advisory locks: the pin
+      // serializes on the concrete row PK via `FOR UPDATE`, not on value locks.
+      if (contactId && UUID_REGEX.test(contactId) && !clamped) {
+        return resolveByContactId(tx, contactId, { patch, hasPatch });
+      }
+
+      // (0) Advisory locks per key — serialize concurrent resolves on the same
+      // identity so the INSERT race can't mint duplicates. Sorted to keep a stable
+      // acquisition order across callers (deadlock-safe).
+      const lockArgs = keys
+        .map((k) => `${k.kind}:${k.value}`)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      for (const arg of lockArgs) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${arg}))`);
+      }
+
+      // (1) Resolve every provided key to its owning live contact (alias-aware).
+      const matched = await Promise.all(keys.map((k) => findByKey(tx, k)));
+      const matchedByKey = keys.map((key, idx) => ({
+        key,
+        row: matched[idx] ?? null,
+      }));
+
+      const distinct = new Map<string, ContactRow>();
+      for (const row of matched) {
+        if (row) distinct.set(row.id, row);
+      }
+      const candidates = [...distinct.values()];
+
+      // --- CASE: create (no existing row) ---
+      if (candidates.length === 0) {
+        // --- ARM: refuse (D1) --- Observation is not identity: a caller that
+        // opted out of minting gets `id: null` and the key it supplied, and NO
+        // `contacts` row is written. The event still stores under this key
+        // (D2) — and a later identify ADOPTS that history, so nothing is
+        // orphaned by the refusal. TWO arms do that adoption, and which one runs
+        // depends on whether a contact already exists by the time the anon id
+        // arrives: the create arm below when the identify supplies both keys at
+        // once, and `fillInLink` when identity was folded server-side first (the
+        // shape the docs sign-in produces). Both are gated on the anon key not
+        // naming another contact.
+        if (policy.create !== "on-miss") {
+          if (refuseWithKey === undefined) {
+            // Unreachable: `refuse-on-miss` enters only through
+            // `resolveContactNoCreate`, whose D8 precondition already threw when
+            // neither `userId` nor `anonymousId` was supplied. Narrows without a
+            // cast.
+            throw new Error(
+              "refuse-on-miss resolve without a derivable refusal key",
+            );
+          }
+          return {
+            id: null,
+            resolvedKey: refuseWithKey,
+            created: false,
+            linked: false,
+            merged: false,
+          };
+        }
+        const inserted = await tx
+          .insert(contacts)
+          .values({
+            externalId: userId ?? null,
+            email: email ?? null,
+            anonymousId: anonymousId ?? null,
+            discordId: discordId ?? null,
+            // First-touch provenance: stamp source (+ paired sourcedAt) on the
+            // brand-new row; both stay null when no source was supplied.
+            source: source ?? null,
+            sourcedAt: source ? (sourcedAt ?? new Date()) : null,
+            // §2.1: explicit null clears a key — never persist a null-valued prop.
+            properties: stripNulls(patch),
+          })
+          .returning();
+        const createdRow = inserted[0];
+        if (!createdRow) throw new Error("Contact insert returned no row");
+
+        // PRD 02 dual-write: the create arm historically wrote ZERO alias rows.
+        await ensureIdentityAliases(tx, createdRow);
+
+        // HISTORY ADOPTION (D2). Once observation stops minting a row, a later
+        // identify no longer finds an anon contact to fill-in-link — it lands
+        // HERE, in the create arm. Everything already keyed on the anon id
+        // (user_events, journey_states, bucket_memberships, email_sends,
+        // email_preferences — incl. an unsubscribe) would otherwise be silently
+        // orphaned under a key no contact owns.
+        //
+        // Adoption is self-gating (T9): `adoptOrphanHistory` touches only
+        // `contact_id IS NULL` rows, so a value that is some other live
+        // contact's key cannot surrender their history — those rows carry their
+        // owner's id. `keysAnotherContact` therefore no longer gates adoption;
+        // it survives below ONLY to gate the `mergedKeys` REPORT — a foreign
+        // anon id must never enter the analytics stitch.
+        const createdKey = contactKey(createdRow);
+        // History written under the row's OWN key BEFORE it existed. Not a
+        // merge: no key is absorbed, so it reports nothing in `mergedKeys` and
+        // fires no analytics stitch.
+        await adoptOrphanHistory(tx, createdKey, createdRow);
+        let mergedKeys: string[] | undefined;
+        if (anonymousId && anonymousId !== createdKey) {
+          // The anon key was just superseded as canonical — stamp its orphans.
+          // Only ever FROM `anonymousId`: an email/discord-shaped key is never
+          // canonical, so it never keyed history.
+          await adoptOrphanHistory(tx, anonymousId, createdRow);
+          if (!(await keysAnotherContact(tx, anonymousId, createdRow.id))) {
+            // §5.3 emission point 2 (canonical-key flip): report the absorbed
+            // anon key so `ingestEvent` still fires `mergeAnalyticsIdentities({
+            // reason: "key_flip" })` — otherwise the DB history is adopted but
+            // the PostHog anon→known stitch stays broken. Safe to alias by
+            // construction (an anonymous key never identified a person — MF-2).
+            mergedKeys = [anonymousId];
+          }
+        }
+
         return {
-          id: null,
-          resolvedKey: refuseWithKey,
-          created: false,
+          id: createdRow.id,
+          resolvedKey: createdKey,
+          created: true,
           linked: false,
           merged: false,
+          mergedKeys,
         };
       }
-      const inserted = await tx
-        .insert(contacts)
-        .values({
-          externalId: userId ?? null,
-          email: email ?? null,
-          anonymousId: anonymousId ?? null,
-          discordId: discordId ?? null,
-          // First-touch provenance: stamp source (+ paired sourcedAt) on the
-          // brand-new row; both stay null when no source was supplied.
-          source: source ?? null,
-          sourcedAt: source ? (sourcedAt ?? new Date()) : null,
-          // §2.1: explicit null clears a key — never persist a null-valued prop.
-          properties: stripNulls(patch),
-        })
-        .returning();
-      const createdRow = inserted[0];
-      if (!createdRow) throw new Error("Contact insert returned no row");
 
-      // PRD 02 dual-write: the create arm historically wrote ZERO alias rows.
-      await ensureIdentityAliases(tx, createdRow);
+      // --- CASE: fill-in-link (single existing row) ---
+      const single = candidates[0];
+      if (candidates.length === 1 && single) {
+        // §Phase 1 GAP-1: an anon-only publishable write resolved to an EXISTING
+        // contact that already carries an identified key (`external_id`/`email`)
+        // is a forge/poison attempt — the browser-readable anonymousId pointed at
+        // a victim. Refuse to fill-in-link / mutate it. (Resolving to its OWN
+        // anonymous-only contact — no external_id, no email — is allowed.)
+        if (clamped && (single.externalId || single.email)) {
+          throw new PublishableAnonymousMergeError();
+        }
 
-      // HISTORY ADOPTION (D2). Once observation stops minting a row, a later
-      // identify no longer finds an anon contact to fill-in-link — it lands
-      // HERE, in the create arm. Everything already keyed on the anon id
-      // (user_events, journey_states, bucket_memberships, email_sends,
-      // email_preferences — incl. an unsubscribe) would otherwise be silently
-      // orphaned under a key no contact owns.
+        // PRD 14 (#629) — shared-browser guard for a BRAND-NEW identified user:
+        // when `allowMerge === "never-identified-pair"`, a supplied `userId` that
+        // missed its own lookup (`externalMatch === null`) must NOT attach onto an
+        // existing contact that ALREADY carries a different `external_id` (matched
+        // via a shared browser's `anonymousId` / `email` / `discordId`). Leave the
+        // existing identified person untouched and create/refuse cleanly for the
+        // incoming `userId` using only keys that did NOT match `single`.
+        if (
+          policy.allowMerge === "never-identified-pair" &&
+          userId &&
+          single.externalId &&
+          single.externalId !== userId
+        ) {
+          const externalMatch = matchedByKey.find(
+            (m) => m.key.kind === "external",
+          )?.row;
+          if (!externalMatch || externalMatch.id !== single.id) {
+            const refusedKey = single.externalId;
+            logger.warn("identity.merge.refused_identified_pair", {
+              reason: "new_identified_on_shared_browser",
+              incomingUserId: userId,
+              refusedContactIds: [single.id],
+              mergedIdentifiedKeys: [refusedKey],
+            });
+            if (policy.create !== "on-miss") {
+              return {
+                id: null,
+                resolvedKey: refuseWithKey ?? userId,
+                created: false,
+                linked: false,
+                merged: false,
+                mergedIdentifiedKeys: [refusedKey],
+              };
+            }
+            const safeForNew = (kind: Kind): string | undefined => {
+              const entry = matchedByKey.find((m) => m.key.kind === kind);
+              if (!entry) return undefined;
+              return entry.row?.id === single.id ? undefined : entry.key.value;
+            };
+            const inserted = await tx
+              .insert(contacts)
+              .values({
+                externalId: userId,
+                email: safeForNew("email") ?? null,
+                anonymousId: safeForNew("anonymous") ?? null,
+                discordId: safeForNew("discord") ?? null,
+                source: source ?? null,
+                sourcedAt: source ? (sourcedAt ?? new Date()) : null,
+                properties: stripNulls(patch),
+              })
+              .returning();
+            const createdRow = inserted[0];
+            if (!createdRow) throw new Error("Contact insert returned no row");
+            await ensureIdentityAliases(tx, createdRow);
+            const createdKey = contactKey(createdRow);
+            await adoptOrphanHistory(tx, createdKey, createdRow);
+            return {
+              id: createdRow.id,
+              resolvedKey: createdKey,
+              created: true,
+              linked: false,
+              merged: false,
+              mergedIdentifiedKeys: [refusedKey],
+            };
+          }
+        }
+
+        const { id, resolvedKey, mergedKeys, mergedIdentifiedKeys } =
+          await fillInLink(tx, single, {
+            userId,
+            email,
+            anonymousId,
+            discordId,
+            patch,
+            hasPatch,
+            source,
+            sourcedAt,
+          });
+        return {
+          id,
+          resolvedKey,
+          created: false,
+          linked: true,
+          merged: false,
+          mergedKeys,
+          mergedIdentifiedKeys,
+        };
+      }
+
+      // --- CASE: collide-MERGE (2-3 distinct rows) ---
+      // §Phase 1 GAP-1: an anon-only publishable write must NEVER drive a merge —
+      // the browser-readable anonymousId would let an attacker fold two of a
+      // victim's contacts together (identity-graph corruption). Refuse.
       //
-      // Adoption is self-gating (T9): `adoptOrphanHistory` touches only
-      // `contact_id IS NULL` rows, so a value that is some other live
-      // contact's key cannot surrender their history — those rows carry their
-      // owner's id. `keysAnotherContact` therefore no longer gates adoption;
-      // it survives below ONLY to gate the `mergedKeys` REPORT — a foreign
-      // anon id must never enter the analytics stitch.
-      const createdKey = contactKey(createdRow);
-      // History written under the row's OWN key BEFORE it existed. Not a
-      // merge: no key is absorbed, so it reports nothing in `mergedKeys` and
-      // fires no analytics stitch.
-      await adoptOrphanHistory(tx, createdKey, createdRow);
-      let mergedKeys: string[] | undefined;
-      if (anonymousId && anonymousId !== createdKey) {
-        // The anon key was just superseded as canonical — stamp its orphans.
-        // Only ever FROM `anonymousId`: an email/discord-shaped key is never
-        // canonical, so it never keyed history.
-        await adoptOrphanHistory(tx, anonymousId, createdRow);
-        if (!(await keysAnotherContact(tx, anonymousId, createdRow.id))) {
-          // §5.3 emission point 2 (canonical-key flip): report the absorbed
-          // anon key so `ingestEvent` still fires `mergeAnalyticsIdentities({
-          // reason: "key_flip" })` — otherwise the DB history is adopted but
-          // the PostHog anon→known stitch stays broken. Safe to alias by
-          // construction (an anonymous key never identified a person — MF-2).
-          mergedKeys = [anonymousId];
+      // UNREACHABLE BY CONSTRUCTION (PRD 06 T1 mutation-gate note) — do not
+      // burn time hunting a test that can kill this guard; none can. `clamped`
+      // requires `suppliedKinds` to be exactly `["anonymous"]`, so `keys` holds
+      // ONE entry, `findByKey` returns at most ONE row per key, and
+      // `candidates.length <= 1` — but this arm runs only when
+      // `candidates.length >= 2`. The same argument means PRD 06 T2's planned
+      // {anon-only key × two-colliding-rows} equivalence cell cannot actually
+      // drive a collide-MERGE — an anon-only fixture lands in the create or
+      // fill-in-link arm no matter what rows are seeded; don't be confused when
+      // that cell never reaches here. The guard stays anyway: it is a behaviour
+      // of record (removing it is not a refactor) and it becomes load-bearing
+      // the moment key construction lets a clamped resolve supply a second key.
+      if (clamped) {
+        throw new PublishableAnonymousMergeError();
+      }
+
+      // PRD 14 (#629) — refuse merging two ALREADY-IDENTIFIED contacts when
+      // `allowMerge === "never-identified-pair"`. Keep the other identified
+      // contact(s) untouched, resolve to the highest-precedence identified
+      // candidate (`external` > `email` > `discord` > `anonymous`), merge any
+      // anonymous-only candidates into it if present, and surface the refused
+      // `external_id`(s) in `mergedIdentifiedKeys` as the refusal's evidence.
+      if (policy.allowMerge === "never-identified-pair") {
+        const identifiedCandidates = candidates.filter(
+          (c) => c.externalId !== null,
+        );
+        if (identifiedCandidates.length >= 2) {
+          const primary =
+            matchedByKey.find(
+              (m) => m.row !== null && m.row.externalId !== null,
+            )?.row ?? identifiedCandidates[0];
+          if (primary) {
+            const refused = identifiedCandidates.filter(
+              (c) => c.id !== primary.id,
+            );
+            const refusedIds = new Set(refused.map((c) => c.id));
+            const refusedKeys = refused
+              .map((c) => c.externalId)
+              .filter((k): k is string => Boolean(k));
+            logger.warn("identity.merge.refused_identified_pair", {
+              reason: "colliding_identified_contacts",
+              primaryContactId: primary.id,
+              refusedContactIds: refused.map((c) => c.id),
+              mergedIdentifiedKeys: refusedKeys,
+            });
+            const safeKey = (kind: Kind): string | undefined => {
+              const entry = matchedByKey.find((m) => m.key.kind === kind);
+              if (!entry) return undefined;
+              if (entry.row && refusedIds.has(entry.row.id)) return undefined;
+              return entry.key.value;
+            };
+            const anonCandidates = candidates.filter(
+              (c) => c.externalId === null,
+            );
+            if (anonCandidates.length > 0) {
+              const {
+                id,
+                resolvedKey,
+                mergedKeys,
+                mergedIdentifiedKeys,
+                linkUnlinks,
+              } = await mergeContacts(tx, [primary, ...anonCandidates], {
+                userId: safeKey("external"),
+                email: safeKey("email"),
+                anonymousId: safeKey("anonymous"),
+                discordId: safeKey("discord"),
+                patch,
+                hasPatch,
+                source,
+                sourcedAt,
+              });
+              const allRefused = [
+                ...(mergedIdentifiedKeys ?? []),
+                ...refusedKeys,
+              ];
+              return {
+                id,
+                resolvedKey,
+                created: false,
+                linked: true,
+                merged: true,
+                mergedKeys,
+                mergedIdentifiedKeys:
+                  allRefused.length > 0 ? allRefused : undefined,
+                linkUnlinks,
+              };
+            }
+            const { id, resolvedKey, mergedKeys, mergedIdentifiedKeys } =
+              await fillInLink(tx, primary, {
+                userId: safeKey("external"),
+                email: safeKey("email"),
+                anonymousId: safeKey("anonymous"),
+                discordId: safeKey("discord"),
+                patch,
+                hasPatch,
+                source,
+                sourcedAt,
+              });
+            const allRefused = [
+              ...(mergedIdentifiedKeys ?? []),
+              ...refusedKeys,
+            ];
+            return {
+              id,
+              resolvedKey,
+              created: false,
+              linked: true,
+              merged: false,
+              mergedKeys,
+              mergedIdentifiedKeys:
+                allRefused.length > 0 ? allRefused : undefined,
+            };
+          }
         }
       }
 
-      return {
-        id: createdRow.id,
-        resolvedKey: createdKey,
-        created: true,
-        linked: false,
-        merged: false,
-        mergedKeys,
-      };
-    }
-
-    // --- CASE: fill-in-link (single existing row) ---
-    const single = candidates[0];
-    if (candidates.length === 1 && single) {
-      // §Phase 1 GAP-1: an anon-only publishable write resolved to an EXISTING
-      // contact that already carries an identified key (`external_id`/`email`)
-      // is a forge/poison attempt — the browser-readable anonymousId pointed at
-      // a victim. Refuse to fill-in-link / mutate it. (Resolving to its OWN
-      // anonymous-only contact — no external_id, no email — is allowed.)
-      if (clamped && (single.externalId || single.email)) {
-        throw new PublishableAnonymousMergeError();
-      }
-      const { id, resolvedKey, mergedKeys, mergedIdentifiedKeys } =
-        await fillInLink(tx, single, {
+      const { id, resolvedKey, mergedKeys, mergedIdentifiedKeys, linkUnlinks } =
+        await mergeContacts(tx, candidates, {
           userId,
           email,
           anonymousId,
@@ -314,54 +587,12 @@ export async function resolveContactShared(
         resolvedKey,
         created: false,
         linked: true,
-        merged: false,
+        merged: true,
         mergedKeys,
         mergedIdentifiedKeys,
+        linkUnlinks,
       };
-    }
-
-    // --- CASE: collide-MERGE (2-3 distinct rows) ---
-    // §Phase 1 GAP-1: an anon-only publishable write must NEVER drive a merge —
-    // the browser-readable anonymousId would let an attacker fold two of a
-    // victim's contacts together (identity-graph corruption). Refuse.
-    //
-    // UNREACHABLE BY CONSTRUCTION (PRD 06 T1 mutation-gate note) — do not
-    // burn time hunting a test that can kill this guard; none can. `clamped`
-    // requires `suppliedKinds` to be exactly `["anonymous"]`, so `keys` holds
-    // ONE entry, `findByKey` returns at most ONE row per key, and
-    // `candidates.length <= 1` — but this arm runs only when
-    // `candidates.length >= 2`. The same argument means PRD 06 T2's planned
-    // {anon-only key × two-colliding-rows} equivalence cell cannot actually
-    // drive a collide-MERGE — an anon-only fixture lands in the create or
-    // fill-in-link arm no matter what rows are seeded; don't be confused when
-    // that cell never reaches here. The guard stays anyway: it is a behaviour
-    // of record (removing it is not a refactor) and it becomes load-bearing
-    // the moment key construction lets a clamped resolve supply a second key.
-    if (clamped) {
-      throw new PublishableAnonymousMergeError();
-    }
-    const { id, resolvedKey, mergedKeys, mergedIdentifiedKeys, linkUnlinks } =
-      await mergeContacts(tx, candidates, {
-        userId,
-        email,
-        anonymousId,
-        discordId,
-        patch,
-        hasPatch,
-        source,
-        sourcedAt,
-      });
-    return {
-      id,
-      resolvedKey,
-      created: false,
-      linked: true,
-      merged: true,
-      mergedKeys,
-      mergedIdentifiedKeys,
-      linkUnlinks,
-    };
-  });
+    }));
 
   // One widening step: the callback's inferred return is a UNION of per-arm
   // object literals and only the merge arm declares `linkUnlinks`, so the

@@ -1,5 +1,6 @@
 import {
   bucketMemberships,
+  type Database,
   emailPreferences,
   emailSends,
   journeyStates,
@@ -160,7 +161,7 @@ export function foldScopes(opts: {
  * OR stops at the first leg that finds a row.
  */
 export async function hasOrphanHistory(
-  tx: Tx,
+  tx: Database | Tx,
   fromKey: string,
 ): Promise<boolean> {
   const legs = CONTACT_HISTORY_TABLES.map(

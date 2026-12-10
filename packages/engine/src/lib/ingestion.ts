@@ -768,40 +768,13 @@ export async function ingestEvent(opts: {
   }
   const exits = exitsResult.value;
 
-  // (5b) Blueprint dispatch (spec §5) — the DB-driven twin of the Hatchet
-  // push in (4): one `blueprint:run` per enabled matching blueprint. Runs
-  // AFTER the main push settled, so a dispatched blueprint never observes an
-  // event code journeys were not notified of. Best-effort by design: the
-  // event row + code-journey push are already committed, so throwing here
-  // could not be retried into a redelivery (the idempotency claim survives) —
-  // it would only fail the caller for work that half-happened. Mirrors the
-  // bucket-membership stance below.
-  try {
-    await checkBlueprintTriggers({
-      db,
-      hatchet,
-      logger,
-      event: {
-        name: event.event,
-        userId: resolvedKey,
-        userEmail: event.userEmail ?? "",
-        properties: serializableProperties,
-      },
-    });
-  } catch (err) {
-    logger.warn("Blueprint trigger dispatch failed", {
-      event: event.event,
-      userId: resolvedKey,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
-
-  // (5c)+(5d) — the post-store hooks. Both fire only AFTER the push settled
-  // (a failed publish compensating-deletes the event row, so a rolled-back
-  // event never leaves a fired conversion or a moved deal behind) and only
-  // on a FRESH insert (replays early-returned at (2)). Each is best-effort
-  // in its own try/catch: the event is already durable, so a hook failure
-  // warns rather than failing the caller.
+  // (5b)–(6) Independent post-store hooks (PRD 12 B2) — run concurrently via
+  // `Promise.allSettled` after `(4) Hatchet push + (5) checkExits` have settled.
+  // Each arm preserves its own internal ordering (`qualifyReferralsForEvent`
+  // precedes `evaluateConversionsAtIngest` → dispatches → attribution →
+  // `convertReferral`, and `applyFunnelTransitionsAtIngest` precedes
+  // `recordFunnelProgressAtIngest`) and isolates its own errors so one failing
+  // hook never blocks or cancels another.
   const hookEvent = insertedRow
     ? {
         name: event.event,
@@ -813,248 +786,222 @@ export async function ingestEvent(opts: {
       }
     : null;
 
-  // (5b-referral) REFERRAL QUALIFY (PRD 05 §6 qualify). Does THIS event
-  // promote one of this contact's BOUND touches? Cheap on a miss (one map
-  // lookup keyed by `qualify.event`), so it runs on every ingested event, and
-  // entirely inert with no referrals registered.
-  //
-  // Gated on `contactId !== null` for the same reason site 5 is: a touch can
-  // only qualify once it is BOUND, and a bound touch by definition has a
-  // referee CONTACT — a refused resolve has no contact to look one up for.
-  // Best-effort: the event is already durable.
-  if (insertedRow && contactId !== null) {
+  const blueprintHook = (async () => {
+    // (5b) Blueprint dispatch (spec §5) — the DB-driven twin of the Hatchet
+    // push in (4): one `blueprint:run` per enabled matching blueprint. Runs
+    // AFTER the main push settled, so a dispatched blueprint never observes an
+    // event code journeys were not notified of. Best-effort by design.
     try {
-      const { qualifyReferralsForEvent } = await import("./referral-intent.js");
-      await qualifyReferralsForEvent({
-        handles: {
-          db,
-          hatchet,
-          registry,
-          logger,
-          ...(opts.analytics ? { analytics: opts.analytics } : {}),
-        },
-        event: event.event,
-        eventProperties: event.eventProperties,
-        contactId,
-      });
-    } catch (err) {
-      logger.warn("referral qualify evaluation failed", {
-        event: event.event,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-
-  // (5c) Conversion-point evaluation (plan §5.1) — the unique
-  // (definition, event) index makes any replay a no-op.
-  //
-  // Site 5 — SKIPPED WHOLE on a refusal (D9). `conversions.contact_id` is
-  // `.notNull().references(contacts.id)` and `packages/db` is out of boundary,
-  // so no degraded write exists; the conversion, its ad-platform dispatches
-  // (which key on `conversionEventId({ contactId, … })`) and its attribution
-  // credits all go together. Consequence, stated plainly: an anonymous event
-  // that fires a revenue conversion today stops firing under a refusal — which
-  // is why a browser event carrying `value` is treated as an identity assertion
-  // upstream and keeps creating (PRD 02 site 1).
-  if (insertedRow && hookEvent && contactId !== null) {
-    try {
-      const fired = await evaluateConversionsAtIngest({
+      await checkBlueprintTriggers({
         db,
+        hatchet,
         logger,
-        registry: getConversionRegistry(),
-        event: hookEvent,
-        eventRowId: insertedRow.id,
-        contactId,
-        userKey: resolvedKey,
+        event: {
+          name: event.event,
+          userId: resolvedKey,
+          userEmail: event.userEmail ?? "",
+          properties: serializableProperties,
+        },
       });
-      for (const firedConversion of fired) {
-        // Fan fired conversions out to their ad-platform destinations
-        // (§5.2) FIRST — the pending dispatch row is the recoverable
-        // anchor, and the conversion row won't re-fire on replay, so
-        // nothing may run ahead of it and throw. The deterministic
-        // event_id is stable across retries AND re-evaluations.
-        const destinationIds = firedConversion.definition.meta.destinations;
-        if (destinationIds && destinationIds.length > 0) {
-          await enqueueConversionDispatches({
-            db,
-            logger,
-            conversionId: firedConversion.conversionId,
-            eventId: conversionEventId({
-              contactId,
-              definitionId: firedConversion.definition.meta.id,
-              eventRowId: insertedRow.id,
-            }),
-            destinationIds,
-          });
-        }
-
-        // The attribution ledger (§6.1): every model's credits over the
-        // contact's touchpoint path, written once at conversion time.
-        // Pure reporting — individually isolated so a transient ledger
-        // failure can never cost a dispatch or a later conversion.
-        try {
-          await recordAttributionCredits({
-            db,
-            logger,
-            conversionId: firedConversion.conversionId,
-            userKey: resolvedKey,
-            contactId,
-            value: firedConversion.value,
-            currency: firedConversion.currency,
-            occurredAt: insertedRow.occurredAt,
-            windowDays:
-              firedConversion.definition.meta.attributionWindowDays ?? 90,
-            windows: firedConversion.definition.meta.windows,
-          });
-        } catch (err) {
-          logger.warn("attribution credit write failed", {
-            conversionId: firedConversion.conversionId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-
-        // THE REFERRAL TREE (PRD 05 §6 convert). Beside the attribution
-        // ledger, never inside it: the ledger answers "which touchpoints get
-        // credit", the tree answers "which PEOPLE get told". Announces
-        // `referral.converted` to the direct referrer and
-        // `referral.tree_converted` to each ancestor to depth 5, with `level`
-        // as a FACT on the event so a reward journey filters on it. Inert
-        // with no referrals registered; isolated so a tree failure can never
-        // cost a conversion.
-        try {
-          const { convertReferral } = await import("./referral-intent.js");
-          await convertReferral({
-            db,
-            hatchet,
-            registry,
-            logger,
-            ...(opts.analytics ? { analytics: opts.analytics } : {}),
-            contactId,
-            conversionId: firedConversion.conversionId,
-            value: firedConversion.value ?? null,
-            currency: firedConversion.currency ?? null,
-            occurredAt: insertedRow.occurredAt,
-          });
-        } catch (err) {
-          logger.warn("referral conversion walk failed", {
-            conversionId: firedConversion.conversionId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
     } catch (err) {
-      logger.warn("Conversion evaluation failed", {
+      logger.warn("Blueprint trigger dispatch failed", {
         event: event.event,
         userId: resolvedKey,
         error: err instanceof Error ? err.message : String(err),
       });
     }
-  }
+  })();
 
-  // (5d) Event-driven funnel stage transitions (event-native funnels). The
-  // money events it mints (`deal.quoted`/`deal.sold`) recurse through
-  // ingestEvent, bounded at define time: `deal.`/`funnel.`/`crm.` events
-  // cannot be stage triggers.
-  //
-  // Sites 6 + 7 — SKIPPED on a refusal (D9), same reasoning as site 5:
-  // `deals.contact_id` (the mover's target) and `funnel_progress.contact_id`
-  // (the reporting projection's unique key) are both `.notNull()` FKs.
-  if (insertedRow && hookEvent && contactId !== null) {
-    const funnelRegistry = getCrmSyncConfig()?.funnels;
-    if (funnelRegistry) {
+  const referralAndConversionHook = (async () => {
+    // (5b-referral) REFERRAL QUALIFY (PRD 05 §6 qualify). Kept strictly before
+    // conversion evaluation in this task so a single event that both qualifies
+    // and converts a referral sees the bound → qualified transition in order.
+    if (insertedRow && contactId !== null) {
       try {
-        await applyFunnelTransitionsAtIngest({
-          db,
-          registry,
-          hatchet,
-          logger,
-          analytics,
-          funnels: funnelRegistry,
-          event: hookEvent,
-          eventRowId: insertedRow.id,
+        const { qualifyReferralsForEvent } = await import(
+          "./referral-intent.js"
+        );
+        await qualifyReferralsForEvent({
+          handles: {
+            db,
+            hatchet,
+            registry,
+            logger,
+            ...(opts.analytics ? { analytics: opts.analytics } : {}),
+          },
+          event: event.event,
+          eventProperties: event.eventProperties,
           contactId,
-          userKey: resolvedKey,
         });
       } catch (err) {
-        logger.warn("Funnel transition evaluation failed", {
+        logger.warn("referral qualify evaluation failed", {
           event: event.event,
-          userId: resolvedKey,
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    }
 
-      // (5e) Funnel progression REPORTING projection (impact plan §3.3) —
-      // first-reach `funnel_progress` rows over the SAME transition rules
-      // and gates as the deal mover above, so the two projections never
-      // disagree. Best-effort like every hook; the unique (contact, funnel,
-      // stage) index makes any replay a no-op.
+    // (5c) Conversion-point evaluation (plan §5.1) — the unique
+    // (definition, event) index makes any replay a no-op.
+    if (insertedRow && hookEvent && contactId !== null) {
       try {
-        await recordFunnelProgressAtIngest({
+        const fired = await evaluateConversionsAtIngest({
           db,
           logger,
-          funnels: funnelRegistry,
+          registry: getConversionRegistry(),
           event: hookEvent,
           eventRowId: insertedRow.id,
           contactId,
           userKey: resolvedKey,
         });
+        for (const firedConversion of fired) {
+          const destinationIds = firedConversion.definition.meta.destinations;
+          if (destinationIds && destinationIds.length > 0) {
+            await enqueueConversionDispatches({
+              db,
+              logger,
+              conversionId: firedConversion.conversionId,
+              eventId: conversionEventId({
+                contactId,
+                definitionId: firedConversion.definition.meta.id,
+                eventRowId: insertedRow.id,
+              }),
+              destinationIds,
+            });
+          }
+
+          try {
+            await recordAttributionCredits({
+              db,
+              logger,
+              conversionId: firedConversion.conversionId,
+              userKey: resolvedKey,
+              contactId,
+              value: firedConversion.value,
+              currency: firedConversion.currency,
+              occurredAt: insertedRow.occurredAt,
+              windowDays:
+                firedConversion.definition.meta.attributionWindowDays ?? 90,
+              windows: firedConversion.definition.meta.windows,
+            });
+          } catch (err) {
+            logger.warn("attribution credit write failed", {
+              conversionId: firedConversion.conversionId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+
+          try {
+            const { convertReferral } = await import("./referral-intent.js");
+            await convertReferral({
+              db,
+              hatchet,
+              registry,
+              logger,
+              ...(opts.analytics ? { analytics: opts.analytics } : {}),
+              contactId,
+              conversionId: firedConversion.conversionId,
+              value: firedConversion.value ?? null,
+              currency: firedConversion.currency ?? null,
+              occurredAt: insertedRow.occurredAt,
+            });
+          } catch (err) {
+            logger.warn("referral conversion walk failed", {
+              conversionId: firedConversion.conversionId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
       } catch (err) {
-        logger.warn("Funnel progression write failed", {
+        logger.warn("Conversion evaluation failed", {
           event: event.event,
           userId: resolvedKey,
           error: err instanceof Error ? err.message : String(err),
         });
       }
     }
-  }
+  })();
 
-  // (6) Real-time bucket membership re-evaluation (Section 6.1). NOT part of the
-  // Promise.all above: its property eval reads contact state ⊕ this-ingest
-  // contactProperties patch, and its bucket:entered/left emissions recurse back
-  // into ingestEvent (the recursion guard in checkBucketMembership bounds them).
-  // Best-effort: a bucket failure must not fail the ingest of the originating
-  // event.
-  try {
-    await checkBucketMembership({
-      db,
-      registry,
-      hatchet,
-      logger,
-      userId: resolvedKey,
-      // Site 8 — the one consumer that must NOT skip. `bucket_memberships` is
-      // text-keyed on the canonical key with no contact FK, so an anon key stays
-      // fully eligible for event/count buckets and D2 holds: observation is
-      // never lost.
-      //
-      // What it must ALSO not do is degrade the pin to `contactId ?? undefined`.
-      // That compiles (the param is `contactId?: string`) and looks like the
-      // obvious null-guard, but it re-opens issue #608 from the other side:
-      // `emitBucketTransition` would re-ingest `bucket:entered:<id>` with
-      // `userId = <anon id>`, `findByKey` misses on `external_id`, and the CREATE
-      // arm mints a row with `external_id = <anonId>, email NULL` — a ghost
-      // strictly WORSE than the one being removed, because
-      // `collidesWithIdentified` then returns true for it and
-      // `resolveFeedRecipient` starts 403-ing the visitor out of their own bell.
-      //
-      // So the refusal is INHERITED instead: pass the pin when there is a row,
-      // and `allowCreate: false` when there is not, forwarded into BOTH of
-      // `emitBucketTransition`'s re-ingests.
-      ...(contactId !== null ? { contactId } : { allowCreate: false }),
-      userEmail: event.userEmail || null,
-      event: event.event,
-      eventProperties: event.eventProperties,
-      contactProperties: event.contactProperties ?? {},
-      ...(event.touchProperties
-        ? { touchProperties: event.touchProperties }
-        : {}),
-    });
-  } catch (err) {
-    logger.warn("Bucket membership check failed", {
-      event: event.event,
-      userId: resolvedKey,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
+  const funnelHook = (async () => {
+    // (5d) Event-driven funnel stage transitions + (5e) reporting projection.
+    if (insertedRow && hookEvent && contactId !== null) {
+      const funnelRegistry = getCrmSyncConfig()?.funnels;
+      if (funnelRegistry) {
+        try {
+          await applyFunnelTransitionsAtIngest({
+            db,
+            registry,
+            hatchet,
+            logger,
+            analytics,
+            funnels: funnelRegistry,
+            event: hookEvent,
+            eventRowId: insertedRow.id,
+            contactId,
+            userKey: resolvedKey,
+          });
+        } catch (err) {
+          logger.warn("Funnel transition evaluation failed", {
+            event: event.event,
+            userId: resolvedKey,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+
+        try {
+          await recordFunnelProgressAtIngest({
+            db,
+            logger,
+            funnels: funnelRegistry,
+            event: hookEvent,
+            eventRowId: insertedRow.id,
+            contactId,
+            userKey: resolvedKey,
+          });
+        } catch (err) {
+          logger.warn("Funnel progression write failed", {
+            event: event.event,
+            userId: resolvedKey,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+  })();
+
+  const bucketHook = (async () => {
+    // (6) Real-time bucket membership re-evaluation (Section 6.1).
+    try {
+      await checkBucketMembership({
+        db,
+        registry,
+        hatchet,
+        logger,
+        userId: resolvedKey,
+        ...(contactId !== null ? { contactId } : { allowCreate: false }),
+        userEmail: event.userEmail || null,
+        event: event.event,
+        eventProperties: event.eventProperties,
+        contactProperties: event.contactProperties ?? {},
+        ...(event.touchProperties
+          ? { touchProperties: event.touchProperties }
+          : {}),
+      });
+    } catch (err) {
+      logger.warn("Bucket membership check failed", {
+        event: event.event,
+        userId: resolvedKey,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  })();
+
+  await Promise.allSettled([
+    blueprintHook,
+    referralAndConversionHook,
+    funnelHook,
+    bucketHook,
+  ]);
 
   logger.info("Event ingested", {
     event: event.event,

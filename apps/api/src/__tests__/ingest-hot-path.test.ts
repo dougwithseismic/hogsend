@@ -112,8 +112,8 @@ const RUN = `hot-${randomUUID().slice(0, 8)}`;
 const uid = (label: string) => `${RUN}-${label}`;
 const mail = (label: string) => `${RUN}-${label}@example.com`;
 
-/** The measured budgets (PRD 09). Lower them as later work lands. */
-const WARM_INGEST_BUDGET = 10;
+/** The measured budgets (PRD 09 + PRD 12 B1 lock-free warm resolve: 10 → 7). */
+const WARM_INGEST_BUDGET = 7;
 const TRACKED_SEND_BUDGET = 5;
 const TRACKED_SEND_WITH_CONTACT_ID_BUDGET = 4;
 

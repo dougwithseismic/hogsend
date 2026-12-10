@@ -4,6 +4,11 @@ All user-visible changes to Hogsend, newest first.
 
 ## 2026-12-10
 
+### Lock-free warm identity resolve, concurrent ingest hooks & shared-browser protection (PRDs 12 & 14) · Improved
+- Cut warm-ingest database work from 10 to ≤7 statements (65% down from 17) by adding a lock-free alias-first warm resolve fast path with optimistic concurrency fallback — eliminating `BEGIN`, `pg_advisory_xact_lock`, and `COMMIT` on returning traffic.
+- Run independent post-store ingest hooks (blueprints, referrals/conversions, funnels, and buckets) concurrently via `Promise.allSettled` while preserving per-hook error isolation.
+- Implemented `ResolvePolicy.allowMerge: "never-identified-pair"` (#629) and enabled it on token-proven browser identify/event routes (`PUT /v1/contacts`, `POST /v1/events`) so two signed-in people sharing a computer without calling `reset()` are never silently merged into one contact.
+
 ### No-Deploy Email Templates, Dynamic Segments, Campaign Composer & Journey Builder (PRDs 21 & 22) · New
 - Author, preview, and test-send DB-backed email templates right from Studio (`/templates`) with safe `{{variable}}` interpolation, or override any code-authored template in-place with one-click revert back to code (`Code` / `Studio` / `Studio Override` badges).
 - Build dynamic audience segments (`/buckets`) using the visual `ConditionBuilder` with live estimated contact counts and member previews, alongside code-defined buckets.
