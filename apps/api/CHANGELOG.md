@@ -1,5 +1,30 @@
 # @hogsend/api
 
+## 0.0.69
+
+### Patch Changes
+
+- Updated dependencies [0927b25]
+- Updated dependencies [f8fa5bc]
+- Updated dependencies [20691d2]
+- Updated dependencies [aa916e5]
+- Updated dependencies [c7222e6]
+- Updated dependencies [6fab572]
+  - @hogsend/attribution@0.70.0
+  - @hogsend/core@0.70.0
+  - @hogsend/db@0.70.0
+  - @hogsend/email@0.70.0
+  - @hogsend/engine@0.70.0
+  - @hogsend/js@0.70.0
+  - @hogsend/mcp@0.70.0
+  - @hogsend/plugin-apollo@0.70.0
+  - @hogsend/plugin-discord@0.70.0
+  - @hogsend/plugin-posthog@0.70.0
+  - @hogsend/plugin-resend@0.70.0
+  - @hogsend/plugin-telegram@0.70.0
+  - @hogsend/plugin-twilio@0.70.0
+  - @hogsend/sms@0.70.0
+
 ## 0.0.68
 
 ### Patch Changes

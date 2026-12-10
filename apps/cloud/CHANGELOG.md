@@ -1,5 +1,17 @@
 # @hogsend/cloud
 
+## 0.0.7
+
+### Patch Changes
+
+- Updated dependencies [0927b25]
+- Updated dependencies [f8fa5bc]
+- Updated dependencies [20691d2]
+- Updated dependencies [aa916e5]
+- Updated dependencies [c7222e6]
+- Updated dependencies [6fab572]
+  - @hogsend/plugin-hogsend@0.70.0
+
 ## 0.0.6
 
 ### Patch Changes

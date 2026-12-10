@@ -1,5 +1,11 @@
 # create-hogsend
 
+## 0.70.0
+
+### Minor Changes
+
+- Align `create-hogsend` scaffold with the `@hogsend/*@0.70.0` minor engine line (Multi-App Streams, Cross-Site Identity, Interactive Studio Workbench, Lock-free warm resolve, Shared-browser guard, and Deliverability panel).
+
 ## 0.69.0
 
 ### Minor Changes

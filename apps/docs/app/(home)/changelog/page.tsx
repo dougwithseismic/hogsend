@@ -15,7 +15,7 @@ import { ENGINE_VERSION, GITHUB_URL, RAILWAY_DEPLOY_URL } from "@/lib/site";
 export const metadata: Metadata = {
   title: "Changelog",
   description:
-    "Every Hogsend release: features, fixes, and upgrade notes for the source-available lifecycle email engine. Upgrades are pnpm up, never a merge.",
+    "Every Hogsend release: features, fixes, and upgrade notes for the MIT-licensed lifecycle messaging engine. Upgrades are pnpm up, never a merge.",
   keywords: [
     "hogsend changelog",
     "release notes",
@@ -65,6 +65,109 @@ type ChangelogEntry = {
  * (dates are the real tag dates).
  */
 const ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.70.0",
+    anchor: "0-70-0",
+    date: "December 2026",
+    title:
+      "Multi-app Streams, interactive Studio authoring, lock-free warm ingest, and Deliverability",
+    bullets: (
+      <>
+        <Bullet>
+          Connect 5–20+ web apps, marketing sites, docs, and backend services
+          into one unified People &amp; Groups graph with first-class{" "}
+          <Code>Streams</Code>. Switch between all apps or a single property
+          from the sidebar Stream Switcher, monitor portfolio pulse from{" "}
+          <Code>/streams</Code>, and mint origin-locked browser keys or server
+          keys with ready-to-paste snippets.
+        </Bullet>
+        <Bullet>
+          Cross-site identification in <Code>@hogsend/js</Code>: share identity
+          across subdomains via first-party cookies (<Code>cookieDomain</Code> /{" "}
+          <Code>data-cookie-domain</Code>), stitch visitors across sibling
+          domains with opt-in link decoration (<Code>crossDomain</Code> /{" "}
+          <Code>?hs_aid=</Code>), and tag events per stream directly from{" "}
+          <Code>
+            &lt;script src=&quot;/hogsend.js&quot;
+            data-stream=&quot;...&quot;&gt;
+          </Code>
+          .
+        </Bullet>
+        <Bullet>
+          Hogsend Studio is now a full interactive workbench alongside code:
+          create, edit, merge, import (CSV/JSON), and delete contacts; create
+          and edit groups and memberships; author or override email templates
+          without a redeploy (with one-click revert to code); build dynamic
+          segments with live contact counts; compose and schedule campaigns; and
+          build lifecycle journeys visually with a structured step editor and
+          live graph validation.
+        </Bullet>
+        <Bullet>
+          Full ops controls in Studio: manage outbound webhooks (35-event
+          picker, test fire, signing secret rotation), alert rules and history,
+          single/CSV suppression imports, and API key rotation with configurable
+          grace periods.
+        </Bullet>
+        <Bullet>
+          New Deliverability panel (<Code>/deliverability</Code>,{" "}
+          <Code>GET /v1/admin/metrics/deliverability</Code>, and automatic{" "}
+          <Code>check-alerts</Code> checks) tracking bounce and spam-complaint
+          rates against Gmail and Yahoo bulk-sender thresholds (0.10% complaint
+          target / 0.30% ceiling; 2.0% / 5.0% bounce thresholds).
+        </Bullet>
+        <Bullet>
+          Warm event ingest drops from 10 to ≤7 database statements with zero
+          advisory locks via an alias-first lock-free warm resolve fast path and
+          concurrent <Code>Promise.allSettled</Code> post-store hooks.
+        </Bullet>
+        <Bullet>
+          Shared-browser protection: implemented{" "}
+          <Code>allowMerge: &quot;never-identified-pair&quot;</Code> and enabled
+          it on token-proven browser identify/event routes so two signed-in
+          people sharing a browser without calling <Code>reset()</Code> are
+          never silently merged.
+        </Bullet>
+      </>
+    ),
+    upgradeNote: (
+      <>
+        Includes two additive database migrations (<Code>0076</Code> for{" "}
+        <Code>streams</Code> and <Code>0077</Code> for{" "}
+        <Code>email_templates</Code> &amp; <Code>studio_segments</Code>). Run{" "}
+        <Code>pnpm up &quot;@hogsend/*&quot;</Code> followed by{" "}
+        <Code>pnpm db:migrate</Code>.
+      </>
+    ),
+  },
+  {
+    version: "0.69.0",
+    anchor: "0-69-0",
+    date: "December 2026",
+    title:
+      "MIT license, optional Redis / embedded worker, and live Studio demo",
+    bullets: (
+      <>
+        <Bullet>
+          Hogsend is now MIT-licensed across the repository, packages, and docs.
+        </Bullet>
+        <Bullet>
+          Added optional Redis fallback and embedded worker mode so small
+          deployments can run on a single Postgres database without extra
+          services.
+        </Bullet>
+        <Bullet>
+          Shipped the zero-backend interactive Forgeline Studio demo at{" "}
+          <Link href="/demo" className="underline underline-offset-4">
+            /demo
+          </Link>
+          , the Growth Playbook, and modularized engine internals (generic{" "}
+          <Code>id-registry</Code>, modular <Code>contacts/</Code> pipeline, and
+          Layer-2 <Code>connector_deliveries</Code> dedup for Telegram and
+          Discord).
+        </Bullet>
+      </>
+    ),
+  },
   {
     version: "0.68.0",
     anchor: "0-68-0",
