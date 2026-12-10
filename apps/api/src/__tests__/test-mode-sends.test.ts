@@ -3,6 +3,7 @@ import type {
   EmailProvider,
   SendEmailOptions,
 } from "@hogsend/core";
+import { emailTemplates } from "@hogsend/db";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it, vi } from "vitest";
@@ -160,24 +161,33 @@ function makeFakeDb(opts: { prefsRows?: unknown[] } = {}) {
   const inserts: Array<Record<string, unknown>> = [];
   const sets: Array<Record<string, unknown>> = [];
   const selectWheres: unknown[] = [];
-  const selectChain = {
-    from: () => selectChain,
-    leftJoin: () => selectChain,
-    where: (cond: unknown) => {
-      selectWheres.push(cond);
-      return selectChain;
-    },
-    limit: () => Promise.resolve(opts.prefsRows ?? []),
-    // `checkSuppression` awaits the WHERE directly (it aggregates ALL rows for
-    // the address, no .limit) — a thenable chain lets both `await chain` and
-    // `await chain.limit()` resolve the rows.
-    // biome-ignore lint/suspicious/noThenProperty: intentionally thenable, mirroring drizzle's awaitable query builder
-    then: (resolve: (rows: unknown[]) => unknown) =>
-      resolve(opts.prefsRows ?? []),
+  const makeSelectChain = () => {
+    let isTemplateQuery = false;
+    const rows = () => (isTemplateQuery ? [] : (opts.prefsRows ?? []));
+    const selectChain = {
+      from: (table?: unknown) => {
+        isTemplateQuery = table === emailTemplates;
+        return selectChain;
+      },
+      leftJoin: () => selectChain,
+      where: (cond: unknown) => {
+        if (!isTemplateQuery) {
+          selectWheres.push(cond);
+        }
+        return selectChain;
+      },
+      limit: () => Promise.resolve(rows()),
+      // `checkSuppression` awaits the WHERE directly (it aggregates ALL rows for
+      // the address, no .limit) — a thenable chain lets both `await chain` and
+      // `await chain.limit()` resolve the rows.
+      // biome-ignore lint/suspicious/noThenProperty: intentionally thenable, mirroring drizzle's awaitable query builder
+      then: (resolve: (r: unknown[]) => unknown) => resolve(rows()),
+    };
+    return selectChain;
   };
   const db = {
     select() {
-      return selectChain;
+      return makeSelectChain();
     },
     insert() {
       return {

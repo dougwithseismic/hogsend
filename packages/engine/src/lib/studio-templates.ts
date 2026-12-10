@@ -237,7 +237,9 @@ async function loadLiveTemplateMap(
 
   const byKey = new Map<string, StudioTemplateRow>();
   for (const row of rows) {
-    byKey.set(row.key, row);
+    if (typeof row.key === "string" && row.key.length > 0) {
+      byKey.set(row.key, row);
+    }
   }
 
   cacheByDb.set(db, {
