@@ -65,9 +65,122 @@ export function createLocalStorage(): StorageAdapter {
   };
 }
 
-/** Resolve the effective storage adapter, honoring an explicit override. */
-export function resolveStorage(override?: StorageAdapter): StorageAdapter {
-  return override ?? createLocalStorage();
+const DEFAULT_COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+
+/** Options for {@link createCookieStorage}. */
+export interface CookieStorageOptions {
+  /** Cookie domain attribute (e.g. `".acme.com"` for subdomain sharing). */
+  domain?: string;
+  /** Cookie lifetime in seconds. Defaults to 365 days (`31536000`). */
+  maxAgeSeconds?: number;
+  /** SameSite policy. Defaults to `"Lax"`. */
+  sameSite?: "Lax" | "Strict" | "None";
+  /**
+   * Whether to attach the `Secure` flag. Defaults to `true` when
+   * `location.protocol === "https:"`, otherwise `false`.
+   */
+  secure?: boolean;
+}
+
+/** True when `document.cookie` is accessible in this runtime. */
+function hasCookieStorage(): boolean {
+  try {
+    return (
+      typeof document !== "undefined" && typeof document.cookie === "string"
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A first-party cookie-backed adapter for seamless cross-subdomain identity
+ * sharing (`*.yourdomain.com`). URL-encodes values, swallows all errors, and
+ * falls back to {@link createMemoryStorage} in SSR / non-DOM environments.
+ */
+export function createCookieStorage(
+  opts?: CookieStorageOptions,
+): StorageAdapter {
+  if (!hasCookieStorage()) return createMemoryStorage();
+
+  const domain = opts?.domain?.trim();
+  const maxAgeSeconds = opts?.maxAgeSeconds ?? DEFAULT_COOKIE_MAX_AGE_SECONDS;
+  const sameSite = opts?.sameSite ?? "Lax";
+
+  function isSecure(): boolean {
+    if (opts?.secure !== undefined) return opts.secure;
+    try {
+      return typeof location !== "undefined" && location.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
+  function formatAttributes(maxAge: number, expired = false): string {
+    const parts = [
+      "path=/",
+      `max-age=${maxAge}`,
+      ...(expired ? ["expires=Thu, 01 Jan 1970 00:00:00 GMT"] : []),
+      `SameSite=${sameSite}`,
+    ];
+    if (domain) parts.push(`domain=${domain}`);
+    if (isSecure()) parts.push("Secure");
+    return parts.join("; ");
+  }
+
+  return {
+    get: (key) => {
+      try {
+        const raw = document.cookie;
+        if (!raw) return null;
+        const prefix = `${encodeURIComponent(key)}=`;
+        for (const entry of raw.split(";")) {
+          const trimmed = entry.trim();
+          if (trimmed.startsWith(prefix)) {
+            const val = trimmed.slice(prefix.length);
+            try {
+              return decodeURIComponent(val);
+            } catch {
+              return val;
+            }
+          }
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    set: (key, value) => {
+      try {
+        // biome-ignore lint/suspicious/noDocumentCookie: synchronous StorageAdapter requires document.cookie for cross-browser first-party storage
+        document.cookie = `${encodeURIComponent(key)}=${encodeURIComponent(value)}; ${formatAttributes(maxAgeSeconds)}`;
+      } catch {
+        // ignore cookie write failures
+      }
+    },
+    remove: (key) => {
+      try {
+        // biome-ignore lint/suspicious/noDocumentCookie: synchronous StorageAdapter requires document.cookie for cross-browser first-party storage
+        document.cookie = `${encodeURIComponent(key)}=; ${formatAttributes(0, true)}`;
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
+/**
+ * Resolve the effective storage adapter: explicit override > first-party
+ * cookie storage (when `cookieDomain` is configured) > `localStorage` with
+ * memory fallback.
+ */
+export function resolveStorage(
+  override?: StorageAdapter,
+  cookieDomain?: string,
+): StorageAdapter {
+  if (override) return override;
+  if (cookieDomain) return createCookieStorage({ domain: cookieDomain });
+  return createLocalStorage();
 }
 
 /**

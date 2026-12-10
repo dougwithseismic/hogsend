@@ -71,6 +71,24 @@ export interface HogsendConfig {
   userToken?: string;
   /** Storage backend; defaults to localStorage with a memory fallback. */
   storage?: StorageAdapter;
+  /**
+   * First-party cookie domain for cross-subdomain identity sharing (e.g.
+   * `".acme.com"`). When set and no explicit `storage` override is given,
+   * identity storage uses {@link createCookieStorage} scoped to this domain.
+   */
+  cookieDomain?: string;
+  /**
+   * Sibling root hostnames/domains for opt-in cross-domain link decoration
+   * (e.g. `["app.example.com", "shop.other.io"]`). Outbound clicks on matching
+   * links append `?hs_aid=<anonId>`, which the destination site adopts on init
+   * if the visitor is not already identified.
+   */
+  crossDomain?: string[];
+  /**
+   * Optional stream/site identifier attached to every `POST /v1/events`
+   * payload (e.g. `"marketing"`, `"app"`, `"docs"`).
+   */
+  stream?: string;
   /** Injectable fetch (SSR/test). */
   fetch?: typeof fetch;
   /**

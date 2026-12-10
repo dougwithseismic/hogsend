@@ -2,6 +2,14 @@
 
 All user-visible changes to Hogsend, newest first.
 
+## 2026-12-10
+
+### Cross-site identity & universal stream tagging in `@hogsend/js` (PRD 19) · New
+- Share anonymous and identified sessions across subdomains (`*.yourdomain.com`) with first-party cookie storage (`cookieDomain` / `data-cookie-domain`).
+- Stitch visitors seamlessly across sibling root domains (`siteA.com` → `siteB.com`) with opt-in cross-domain link decoration (`crossDomain` / `data-cross-domain`), automatically stripping `?hs_aid=` on arrival and never overwriting an already-identified user.
+- Tag events with a specific Stream right from the drop-in `<script src="/hogsend.js" data-stream="...">` tag or `createHogsend({ stream })`.
+- Try it: Studio → Streams → Snippet, or `createHogsend({ cookieDomain, crossDomain, stream })`.
+
 ## 2026-12-07
 
 ### Connect multiple apps into one portfolio with Streams (PRD 18) · New

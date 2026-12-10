@@ -32,8 +32,8 @@ Lanes:
 
 | # | PRD | Status | Depends | Scope |
 |---|-----|--------|---------|-------|
-| 18 | [Multi-app Streams foundation & Portfolio view](prds/18-streams-foundation.md) | `[x] PR opened (2026-12-07, migration 0076)` | — | First-class `streams` table + `stream_id` on `user_events`/`api_keys`, hot-path-safe resolution, `/v1/admin/streams` CRUD + portfolio overview, Studio Stream Switcher + `/streams` Portfolio Command Center + stream badges + demo dataset. |
-| 19 | Cross-site People & Group identification (`@hogsend/js`) | `[ ]` | 18 | First-party subdomain cookie adapter, opt-in cross-domain link decoration (`crossDomain`), universal `/hogsend.js` `data-*` attributes, and "Active across streams" pills on Contacts & Groups. |
+| 18 | [Multi-app Streams foundation & Portfolio view](prds/18-streams-foundation.md) | `[x] merged #700 (2026-12-10, migration 0076)` | — | First-class `streams` table + `stream_id` on `user_events`/`api_keys`, hot-path-safe resolution, `/v1/admin/streams` CRUD + portfolio overview, Studio Stream Switcher + `/streams` Portfolio Command Center + stream badges + demo dataset. |
+| 19 | Cross-site People & Group identification (`@hogsend/js`) | `[x] PR opened (2026-12-10)` | 18 | First-party subdomain cookie adapter, opt-in cross-domain link decoration (`crossDomain`), universal `/hogsend.js` `data-*` attributes, and "Active across streams" pills on Contacts & Groups. |
 | 20 | Interactive Contacts & Groups workbench | `[ ]` | 18 | Create/edit/delete/merge contacts + custom traits + CSV import in Studio; admin write routes + Studio CRUD for Groups and group memberships. |
 | 21 | Editable Templates (no-deploy copy) & Dynamic Segments | `[ ]` | 18 | DB-backed email templates (live preview, test send, optional override of code templates with `Code`/`Studio` badge) + DB-backed dynamic segments authored via `ConditionBuilder`. |
 | 22 | Campaign Composer & Structured Blueprint Journey Builder | `[ ]` | 21 | Create/target/schedule single & multi-step campaigns in Studio; structured step editor for `journey_blueprints` with live `JourneyFlow` preview, validation, publish/disable, and promote-to-code. |
