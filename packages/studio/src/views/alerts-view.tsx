@@ -511,109 +511,201 @@ export function AlertsView() {
             }
           />
         ) : (
-          <div className="rounded-lg border bg-white/[0.015]">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Rule</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Threshold</TableHead>
-                  <TableHead>Channel</TableHead>
-                  <TableHead>Cooldown</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Last fired</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rules.map((rule) => {
-                  const target = channelTargetValue(rule);
-                  return (
-                    <TableRow key={rule.id}>
-                      <TableCell className="font-medium text-white">
-                        {rule.name}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant="secondary"
-                          className="whitespace-nowrap"
-                        >
-                          {RULE_TYPE_LABEL[rule.type] ?? rule.type}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs text-white/80">
-                        {formatThresholdSummary(rule)}
-                      </TableCell>
-                      <TableCell className="max-w-[200px]">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-xs font-medium capitalize text-white/80">
-                            {rule.channel}
-                          </span>
-                          {target ? (
-                            <span
-                              className="truncate font-mono text-[11px] text-white/50"
-                              title={target}
-                            >
-                              {target}
+          <>
+            {/* Desktop table */}
+            <div className="hidden rounded-lg border bg-white/[0.015] md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Rule</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Threshold</TableHead>
+                    <TableHead>Channel</TableHead>
+                    <TableHead>Cooldown</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Last fired</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rules.map((rule) => {
+                    const target = channelTargetValue(rule);
+                    return (
+                      <TableRow key={rule.id}>
+                        <TableCell className="font-medium text-white">
+                          {rule.name}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="secondary"
+                            className="whitespace-nowrap"
+                          >
+                            {RULE_TYPE_LABEL[rule.type] ?? rule.type}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-white/80">
+                          {formatThresholdSummary(rule)}
+                        </TableCell>
+                        <TableCell className="max-w-[200px]">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-xs font-medium capitalize text-white/80">
+                              {rule.channel}
                             </span>
-                          ) : null}
+                            {target ? (
+                              <span
+                                className="truncate font-mono text-[11px] text-white/50"
+                                title={target}
+                              >
+                                {target}
+                              </span>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-white/60">
+                          {formatDuration(rule.cooldownMinutes * 60)}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              checked={rule.enabled}
+                              disabled={togglingId === rule.id}
+                              aria-label={`Toggle alert rule ${rule.name}`}
+                              onCheckedChange={(next) =>
+                                toggleMutation.mutate({
+                                  id: rule.id,
+                                  nextEnabled: next,
+                                })
+                              }
+                            />
+                            <span className="text-xs text-white/60">
+                              {rule.enabled ? "Active" : "Paused"}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell
+                          className="whitespace-nowrap text-xs text-white/60"
+                          title={formatDateTime(rule.lastFiredAt)}
+                        >
+                          {formatRelative(rule.lastFiredAt)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditDrawer(rule)}
+                              aria-label={`Edit ${rule.name}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDeleteTarget(rule)}
+                              aria-label={`Delete ${rule.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-accent" />
+                              Delete
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+
+            {/* Mobile stacked cards */}
+            <div className="space-y-3 md:hidden">
+              {rules.map((rule) => {
+                const target = channelTargetValue(rule);
+                return (
+                  <div
+                    key={rule.id}
+                    className="space-y-3 rounded-lg border border-hairline-faint bg-white/[0.02] p-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-sm font-medium text-white">
+                          {rule.name}
                         </div>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs text-white/60">
-                        {formatDuration(rule.cooldownMinutes * 60)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            checked={rule.enabled}
-                            disabled={togglingId === rule.id}
-                            aria-label={`Toggle alert rule ${rule.name}`}
-                            onCheckedChange={(next) =>
-                              toggleMutation.mutate({
-                                id: rule.id,
-                                nextEnabled: next,
-                              })
-                            }
-                          />
-                          <span className="text-xs text-white/60">
-                            {rule.enabled ? "Active" : "Paused"}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="secondary">
+                            {RULE_TYPE_LABEL[rule.type] ?? rule.type}
+                          </Badge>
+                          <span className="text-xs text-white/75">
+                            {formatThresholdSummary(rule)}
                           </span>
                         </div>
-                      </TableCell>
-                      <TableCell
-                        className="whitespace-nowrap text-xs text-white/60"
-                        title={formatDateTime(rule.lastFiredAt)}
-                      >
-                        {formatRelative(rule.lastFiredAt)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => openEditDrawer(rule)}
-                            aria-label={`Edit ${rule.name}`}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            Edit
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setDeleteTarget(rule)}
-                            aria-label={`Delete ${rule.name}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-accent" />
-                            Delete
-                          </Button>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Switch
+                          checked={rule.enabled}
+                          disabled={togglingId === rule.id}
+                          aria-label={`Toggle alert rule ${rule.name}`}
+                          onCheckedChange={(next) =>
+                            toggleMutation.mutate({
+                              id: rule.id,
+                              nextEnabled: next,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 text-xs text-white/60">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-medium capitalize text-white/80">
+                          {rule.channel}
+                        </span>
+                        <span className="text-white/35">·</span>
+                        <span>
+                          Cooldown {formatDuration(rule.cooldownMinutes * 60)}
+                        </span>
+                        <span className="text-white/35">·</span>
+                        <span title={formatDateTime(rule.lastFiredAt)}>
+                          Last fired: {formatRelative(rule.lastFiredAt)}
+                        </span>
+                      </div>
+                      {target ? (
+                        <div className="break-all font-mono text-[11px] text-white/45">
+                          {target}
                         </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+                      <span className="text-xs text-white/55">
+                        {rule.enabled ? "Active" : "Paused"}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openEditDrawer(rule)}
+                          aria-label={`Edit ${rule.name}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDeleteTarget(rule)}
+                          aria-label={`Delete ${rule.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-accent" />
+                          Delete
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )
       ) : (
         <div className="space-y-4">
@@ -647,67 +739,119 @@ export function AlertsView() {
               description="Triggered alerts and their delivery status appear here."
             />
           ) : (
-            <div className="rounded-lg border bg-white/[0.015]">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Rule</TableHead>
-                    <TableHead>Delivery</TableHead>
-                    <TableHead>Details</TableHead>
-                    <TableHead className="text-right">Fired</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {history.map((entry) => {
-                    const rule = ruleNameById.get(entry.alertRuleId);
-                    const failed = entry.deliveryStatus !== "sent";
-                    return (
-                      <TableRow key={entry.id}>
-                        <TableCell className="font-medium text-white">
-                          <div className="space-y-0.5">
-                            <div>{rule?.name ?? entry.alertRuleId}</div>
-                            {rule ? (
-                              <div className="text-xs text-white/45">
-                                {RULE_TYPE_LABEL[rule.type] ?? rule.type} ·{" "}
-                                {rule.channel}
-                              </div>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={failed ? "destructive" : "outline"}
-                            className={
-                              failed
-                                ? undefined
-                                : "border-white/15 bg-white/[0.06] text-white/80"
-                            }
+            <>
+              {/* Desktop table */}
+              <div className="hidden rounded-lg border bg-white/[0.015] md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Rule</TableHead>
+                      <TableHead>Delivery</TableHead>
+                      <TableHead>Details</TableHead>
+                      <TableHead className="text-right">Fired</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {history.map((entry) => {
+                      const rule = ruleNameById.get(entry.alertRuleId);
+                      const failed = entry.deliveryStatus !== "sent";
+                      return (
+                        <TableRow key={entry.id}>
+                          <TableCell className="font-medium text-white">
+                            <div className="space-y-0.5">
+                              <div>{rule?.name ?? entry.alertRuleId}</div>
+                              {rule ? (
+                                <div className="text-xs text-white/45">
+                                  {RULE_TYPE_LABEL[rule.type] ?? rule.type} ·{" "}
+                                  {rule.channel}
+                                </div>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={failed ? "destructive" : "outline"}
+                              className={
+                                failed
+                                  ? undefined
+                                  : "border-white/15 bg-white/[0.06] text-white/80"
+                              }
+                            >
+                              {entry.deliveryStatus}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="max-w-md text-xs text-white/75">
+                            <div className="space-y-1">
+                              <div>{formatHistoryPayload(entry)}</div>
+                              {entry.error ? (
+                                <div className="font-mono text-[11px] text-accent">
+                                  {entry.error}
+                                </div>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell
+                            className="whitespace-nowrap text-right text-xs text-white/60"
+                            title={formatDateTime(entry.createdAt)}
                           >
-                            {entry.deliveryStatus}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="max-w-md text-xs text-white/75">
-                          <div className="space-y-1">
-                            <div>{formatHistoryPayload(entry)}</div>
-                            {entry.error ? (
-                              <div className="font-mono text-[11px] text-accent">
-                                {entry.error}
-                              </div>
-                            ) : null}
+                            {formatDateTime(entry.createdAt)}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+
+              {/* Mobile stacked history cards */}
+              <div className="space-y-3 md:hidden">
+                {history.map((entry) => {
+                  const rule = ruleNameById.get(entry.alertRuleId);
+                  const failed = entry.deliveryStatus !== "sent";
+                  return (
+                    <div
+                      key={entry.id}
+                      className="space-y-2 rounded-lg border border-hairline-faint bg-white/[0.02] p-4"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-sm font-medium text-white">
+                            {rule?.name ?? entry.alertRuleId}
                           </div>
-                        </TableCell>
-                        <TableCell
-                          className="whitespace-nowrap text-right text-xs text-white/60"
-                          title={formatDateTime(entry.createdAt)}
+                          {rule ? (
+                            <div className="text-xs text-white/45">
+                              {RULE_TYPE_LABEL[rule.type] ?? rule.type} ·{" "}
+                              {rule.channel}
+                            </div>
+                          ) : null}
+                        </div>
+                        <Badge
+                          variant={failed ? "destructive" : "outline"}
+                          className={
+                            failed
+                              ? undefined
+                              : "border-white/15 bg-white/[0.06] text-white/80"
+                          }
                         >
-                          {formatDateTime(entry.createdAt)}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                          {entry.deliveryStatus}
+                        </Badge>
+                      </div>
+                      <div className="text-xs text-white/75">
+                        {formatHistoryPayload(entry)}
+                      </div>
+                      {entry.error ? (
+                        <div className="break-all font-mono text-[11px] text-accent">
+                          {entry.error}
+                        </div>
+                      ) : null}
+                      <div className="text-[11px] text-white/45">
+                        {formatDateTime(entry.createdAt)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
       )}

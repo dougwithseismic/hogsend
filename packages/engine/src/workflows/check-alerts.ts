@@ -2,6 +2,11 @@ import { type Database, emailSends, journeyStates } from "@hogsend/db";
 import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { checkAlertRules } from "../lib/alerting.js";
 import { getDb } from "../lib/db.js";
+import {
+  DELIVERABILITY_THRESHOLDS,
+  evaluateDeliverabilityStatus,
+  getDeliverabilityWindowCounts,
+} from "../lib/deliverability.js";
 import { hatchet } from "../lib/hatchet.js";
 import { createLogger, type Logger } from "../lib/logger.js";
 
@@ -190,6 +195,88 @@ async function surfaceRecentFailures(opts: {
   }
 }
 
+// Ruleless Gmail/Yahoo bulk-sender deliverability guardrail. Evaluates the
+// rolling 24h and 7d send windows against canonical thresholds (0.1% complaint
+// target / 0.3% hard ceiling; 2% bounce warning / 5% critical) once at least
+// `minSampleSize` (10) emails have been sent in the window. Exported as the
+// test seam alongside `surfaceStrandedWaiting`.
+export async function surfaceDeliverabilityAlerts(opts: {
+  db: Database;
+  logger: Logger;
+}): Promise<void> {
+  const { db, logger } = opts;
+  const now = Date.now();
+  const windows: Array<{ label: "24h" | "7d"; since: Date }> = [
+    { label: "24h", since: new Date(now - 24 * 60 * 60 * 1000) },
+    { label: "7d", since: new Date(now - 7 * 24 * 60 * 60 * 1000) },
+  ];
+
+  try {
+    const statsList = await Promise.all(
+      windows.map(async (w) => ({
+        label: w.label,
+        counts: await getDeliverabilityWindowCounts({ db, since: w.since }),
+      })),
+    );
+
+    for (const { label, counts } of statsList) {
+      if (counts.sent < DELIVERABILITY_THRESHOLDS.minSampleSize) continue;
+
+      const evalResult = evaluateDeliverabilityStatus(counts);
+
+      if (evalResult.complaintStatus === "critical") {
+        logger.error(
+          "Deliverability complaint rate exceeded Gmail/Yahoo hard ceiling",
+          {
+            window: label,
+            sent: counts.sent,
+            complained: counts.complained,
+            complaintRate: evalResult.complaintRate,
+            threshold: DELIVERABILITY_THRESHOLDS.complaintCeiling,
+            hint: "Gmail/Yahoo bulk-sender ceiling is 0.30%. Inspect /deliverability in Studio and pause high-complaint templates.",
+          },
+        );
+      } else if (evalResult.complaintStatus === "warning") {
+        logger.warn(
+          "Deliverability complaint rate exceeded Gmail/Yahoo target",
+          {
+            window: label,
+            sent: counts.sent,
+            complained: counts.complained,
+            complaintRate: evalResult.complaintRate,
+            threshold: DELIVERABILITY_THRESHOLDS.complaintTarget,
+            hint: "Gmail/Yahoo target is below 0.10%. Review recent campaigns and suppressions in Studio.",
+          },
+        );
+      }
+
+      if (evalResult.bounceStatus === "critical") {
+        logger.error("Deliverability bounce rate exceeded critical threshold", {
+          window: label,
+          sent: counts.sent,
+          bounced: counts.bounced,
+          bounceRate: evalResult.bounceRate,
+          threshold: DELIVERABILITY_THRESHOLDS.bounceCritical,
+          hint: "Bounce rate is at or above 5.0%. Audit list hygiene and suppression imports.",
+        });
+      } else if (evalResult.bounceStatus === "warning") {
+        logger.warn("Deliverability bounce rate exceeded warning threshold", {
+          window: label,
+          sent: counts.sent,
+          bounced: counts.bounced,
+          bounceRate: evalResult.bounceRate,
+          threshold: DELIVERABILITY_THRESHOLDS.bounceWarning,
+          hint: "Bounce rate is at or above 2.0%. Review bouncing templates in /deliverability.",
+        });
+      }
+    }
+  } catch (err) {
+    logger.warn("Failed to check deliverability thresholds", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 export const checkAlertsTask = hatchet.task({
   name: "check-alerts",
   retries: 1,
@@ -201,6 +288,8 @@ export const checkAlertsTask = hatchet.task({
     await surfaceRecentFailures({ db, logger });
 
     await surfaceStrandedWaiting({ db, logger });
+
+    await surfaceDeliverabilityAlerts({ db, logger });
 
     await checkAlertRules({
       db,

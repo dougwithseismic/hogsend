@@ -25,6 +25,73 @@ export function getOverview(streamId?: string | null) {
   });
 }
 
+// --- Deliverability health (Gmail/Yahoo bulk-sender thresholds) ----------
+
+export type DeliverabilityStatus =
+  | "healthy"
+  | "warning"
+  | "critical"
+  | "insufficient_volume";
+
+export type DeliverabilityThresholds = {
+  complaintTarget: number;
+  complaintCeiling: number;
+  bounceWarning: number;
+  bounceCritical: number;
+  minSampleSize: number;
+};
+
+export type DeliverabilitySummary = {
+  sent: number;
+  delivered: number;
+  bounced: number;
+  complained: number;
+  unsubscribed: number;
+  suppressed: number;
+  deliveryRate: number;
+  bounceRate: number;
+  complaintRate: number;
+  status: DeliverabilityStatus;
+  bounceStatus: DeliverabilityStatus;
+  complaintStatus: DeliverabilityStatus;
+};
+
+export type DeliverabilityDailyPoint = {
+  date: string;
+  sent: number;
+  delivered: number;
+  bounced: number;
+  complained: number;
+  bounceRate: number;
+  complaintRate: number;
+};
+
+export type DeliverabilityTemplateRow = {
+  templateKey: string;
+  sent: number;
+  delivered: number;
+  bounced: number;
+  complained: number;
+  bounceRate: number;
+  complaintRate: number;
+  status: DeliverabilityStatus;
+};
+
+export type DeliverabilityReport = {
+  windowDays: number;
+  summary: DeliverabilitySummary;
+  rolling7d: DeliverabilitySummary;
+  thresholds: DeliverabilityThresholds;
+  daily: DeliverabilityDailyPoint[];
+  templates: DeliverabilityTemplateRow[];
+};
+
+export function getDeliverabilityMetrics(days = 30) {
+  return api.get<DeliverabilityReport>("/v1/admin/metrics/deliverability", {
+    query: { days },
+  });
+}
+
 // --- Streams (multi-app portfolio) ---------------------------------------
 
 export type StreamKind = "web" | "mobile" | "backend" | "webhook";
@@ -1793,6 +1860,38 @@ export function deleteContact(id: string) {
   );
 }
 
+export type ContactImportResponse = {
+  jobId: string;
+  status: string;
+};
+
+export type ContactImportJob = {
+  id: string;
+  status: string;
+  totalRows: number | null;
+  processedRows: number;
+  failedRows: number;
+  errors: Array<{ row: number; error: string }> | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function importContacts(body: {
+  format: "csv" | "json";
+  data: string;
+  fileName?: string;
+}) {
+  return api.post<ContactImportResponse>("/v1/admin/contacts/import", {
+    json: body,
+  });
+}
+
+export function getContactImportJob(jobId: string) {
+  return api.get<ContactImportJob>(
+    `/v1/admin/contacts/import/${encodeURIComponent(jobId)}`,
+  );
+}
+
 export type MergeContactsBody = {
   primaryContactId: string;
   duplicateContactId: string;
@@ -3229,6 +3328,7 @@ export function getTargetingCount(
 export const qk = {
   overview: (streamId?: string | null) =>
     ["overview", streamId ?? "all"] as const,
+  deliverability: (days: number) => ["deliverability", days] as const,
   streams: ["streams"] as const,
   streamsOverview: ["streams-overview"] as const,
   emails: (filters: EmailListFilters) => ["emails", filters] as const,

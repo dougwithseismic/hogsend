@@ -547,6 +547,21 @@ export {
 } from "./lib/crm-registry-singleton.js";
 // --- Infrastructure singletons ---
 export { getDb } from "./lib/db.js";
+// --- Deliverability health & Gmail/Yahoo bulk-sender thresholds (PRD 17) ---
+export {
+  DELIVERABILITY_THRESHOLDS,
+  type DeliverabilityDailyPoint,
+  type DeliverabilityEvaluation,
+  type DeliverabilityReport,
+  type DeliverabilityStatus,
+  type DeliverabilitySummary,
+  type DeliverabilityTemplateRow,
+  type DeliverabilityThresholds,
+  type DeliverabilityWindowCounts,
+  evaluateDeliverabilityStatus,
+  getDeliverabilityReport,
+  getDeliverabilityWindowCounts,
+} from "./lib/deliverability.js";
 // --- Discord gateway-worker liveness heartbeat (Studio status) ---
 export {
   type DiscordGatewayHeartbeat,
@@ -1140,6 +1155,7 @@ export {
 } from "./workflows/bucket-reconcile.js";
 export {
   checkAlertsTask,
+  surfaceDeliverabilityAlerts,
   surfaceStrandedWaiting,
 } from "./workflows/check-alerts.js";
 export {

@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Plus, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Search, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   EmptyState,
@@ -24,6 +24,7 @@ import { formatRelative } from "@/lib/format";
 import { DEFAULT_STAGES, stageLabel } from "@/lib/stages";
 import { ContactDetailDrawer } from "./contacts/contact-detail-drawer";
 import { ContactFormDrawer } from "./contacts/contact-form-drawer";
+import { ContactImportDrawer } from "./contacts/contact-import-drawer";
 
 export function ContactsView({
   /** Deep-linked contact (`?contact=<uuid>`) whose drawer opens on load. */
@@ -50,6 +51,7 @@ export function ContactsView({
   const [scoreDir, setScoreDir] = useState<"asc" | "desc">("desc");
   const [selectedId, setSelectedId] = useState<string | null>(initialContactId);
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const { selectedStreamId } = useStreamScope();
 
   // The deployment's configured pipeline ladder drives the stage options.
@@ -118,10 +120,16 @@ export function ContactsView({
         title="Contacts"
         description="Search contacts, edit profiles, merge duplicates, and review their full activity timeline."
         action={
-          <Button onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" />
-            New Contact
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" />
+              Import CSV
+            </Button>
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" />
+              New Contact
+            </Button>
+          </div>
         }
       />
 
@@ -276,6 +284,11 @@ export function ContactsView({
       <ContactFormDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+      />
+
+      <ContactImportDrawer
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
       />
     </div>
   );
