@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { GitBranch, Mail, Zap } from "lucide-react";
+import { GitBranch, GitMerge, Mail, Pencil, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
 import { PropertyTable } from "@/components/property-table";
 import { ErrorState } from "@/components/states";
@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import {
   type DefinedListMeta,
+  deleteContact,
   getContact,
   getContactActivity,
   getContactTimeline,
@@ -25,6 +26,8 @@ import {
 } from "@/lib/admin-api";
 import { ApiError } from "@/lib/api";
 import { formatCurrency, formatDateTime } from "@/lib/format";
+import { ContactFormDrawer } from "./contact-form-drawer";
+import { ContactMergeDialog } from "./contact-merge-dialog";
 
 const TIMELINE_ICON = {
   event: Zap,
@@ -120,6 +123,9 @@ export function ContactDetailDrawer({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [confirmUnsuppress, setConfirmUnsuppress] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const contactQuery = useQuery({
     queryKey: contactId ? qk.contact(contactId) : ["contact", "none"],
@@ -197,15 +203,42 @@ export function ContactDetailDrawer({
     },
   });
 
+  const removeContact = useMutation({
+    mutationFn: () => deleteContact(contactId as string),
+    onSuccess: () => {
+      toast({
+        title: "Contact deleted",
+        description: "The contact has been removed.",
+      });
+      setConfirmDelete(false);
+      void queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      void queryClient.invalidateQueries({ queryKey: ["groups"] });
+      onClose();
+    },
+    onError: (error) => {
+      toast({
+        variant: "error",
+        title: "Delete failed",
+        description:
+          error instanceof ApiError ? error.message : "Unexpected error.",
+      });
+      setConfirmDelete(false);
+    },
+  });
+
   const contact = contactQuery.data?.contact;
   const prefs = contactQuery.data?.preferences;
   const isSuppressed = prefs?.suppressed || prefs?.unsubscribedAll;
+  const childModalOpen =
+    editOpen || mergeOpen || confirmDelete || confirmUnsuppress;
 
   return (
     <>
       <Drawer
         open={open}
-        onClose={onClose}
+        onClose={() => {
+          if (!childModalOpen) onClose();
+        }}
         title={contact?.email ?? contact?.externalId ?? "Contact"}
         description={contact?.externalId ?? undefined}
       >
@@ -252,6 +285,34 @@ export function ContactDetailDrawer({
                   Un-suppress
                 </Button>
               ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-hairline-faint pb-4">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setEditOpen(true)}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Contact
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setMergeOpen(true)}
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                Merge duplicate
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto text-white/60 hover:bg-red-500/10 hover:text-red-400"
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </Button>
             </div>
 
             <dl className="grid grid-cols-2 gap-4">
@@ -483,6 +544,32 @@ export function ContactDetailDrawer({
         confirmLabel="Un-suppress"
         loading={unsuppress.isPending}
       />
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={() => removeContact.mutate()}
+        title="Delete this contact?"
+        description="This soft-deletes the contact and unlinks active identity aliases. This action cannot be undone from Studio."
+        confirmLabel="Delete contact"
+        destructive
+        loading={removeContact.isPending}
+      />
+
+      {contact ? (
+        <>
+          <ContactFormDrawer
+            open={editOpen}
+            onClose={() => setEditOpen(false)}
+            contact={contact}
+          />
+          <ContactMergeDialog
+            open={mergeOpen}
+            onClose={() => setMergeOpen(false)}
+            primaryContact={contact}
+          />
+        </>
+      ) : null}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import {
   Activity,
   Ban,
+  BellRing,
   Boxes,
   Building2,
   Flag,
@@ -20,6 +21,7 @@ import {
   Share2,
   TrendingUp,
   Users,
+  Webhook,
 } from "lucide-react";
 
 export type NavItem = {
@@ -46,6 +48,8 @@ export const navItems: NavItem[] = [
   { label: "Referrals", path: "/referrals", icon: Share2 },
   { label: "Contacts", path: "/contacts", icon: Users },
   { label: "Suppressions", path: "/suppressions", icon: Ban },
+  { label: "Webhooks", path: "/webhooks", icon: Webhook },
+  { label: "Alerts", path: "/alerts", icon: BellRing },
   { label: "Integrations", path: "/integrations", icon: Plug },
   { label: "Setup", path: "/setup", icon: Globe },
   { label: "Settings", path: "/settings", icon: Settings },

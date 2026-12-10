@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type {
+  AdminGroup,
+  AdminGroupDetail,
+  AdminGroupMembership,
+  AlertHistoryEntry,
+  AlertRule,
   ApiKey,
   BucketListItem,
+  Contact,
+  CreatedWebhookEndpoint,
   EmailDetail,
   EventListItem,
   Flag,
@@ -13,8 +20,13 @@ import type {
   MintedStreamKey,
   OverviewMetrics,
   PortfolioOverview,
+  RotatedApiKey,
+  RotatedWebhookSecret,
   StreamItem,
+  Suppression,
+  SuppressionImportResponse,
   TemplatePreview,
+  WebhookEndpoint,
 } from "../lib/admin-api";
 import { handleDemoRequest } from "../lib/demo-mock";
 
@@ -190,5 +202,322 @@ describe("Forgeline static demo mock adapter", () => {
       `/v1/admin/streams/${created.stream.id}`,
     );
     expect(archived.archived).toBe(true);
+  });
+
+  it("supports stateful Contacts create, update, merge, and delete", async () => {
+    const first = await handleDemoRequest<{ contact: Contact }>(
+      "POST",
+      "/v1/admin/contacts",
+      undefined,
+      {
+        email: "newbie@example.com",
+        externalId: "usr_newbie_1",
+        properties: { plan: "starter", seatCount: 3, vip: false },
+      },
+    );
+    expect(first.contact.email).toBe("newbie@example.com");
+    expect(first.contact.properties).toEqual({
+      plan: "starter",
+      seatCount: 3,
+      vip: false,
+    });
+
+    const updated = await handleDemoRequest<{ contact: Contact }>(
+      "PATCH",
+      `/v1/admin/contacts/${first.contact.id}`,
+      undefined,
+      {
+        email: "newbie-pro@example.com",
+        properties: { plan: "pro", vip: true, seatCount: null },
+      },
+    );
+    expect(updated.contact.email).toBe("newbie-pro@example.com");
+    expect(updated.contact.properties).toEqual({ plan: "pro", vip: true });
+
+    const duplicate = await handleDemoRequest<{ contact: Contact }>(
+      "POST",
+      "/v1/admin/contacts",
+      undefined,
+      {
+        email: "dup@example.com",
+        properties: { source: "import", plan: "free" },
+      },
+    );
+
+    const merged = await handleDemoRequest<{
+      contact: Contact;
+      merged: boolean;
+    }>("POST", "/v1/admin/identity/merge", undefined, {
+      primaryContactId: first.contact.id,
+      duplicateContactId: duplicate.contact.id,
+    });
+    expect(merged.merged).toBe(true);
+    expect(merged.contact.id).toBe(first.contact.id);
+    // Primary wins on conflict ("pro"), duplicate fills missing ("source")
+    expect(merged.contact.properties).toEqual({
+      plan: "pro",
+      vip: true,
+      source: "import",
+    });
+
+    const listedAfterMerge = await handleDemoRequest<{ contacts: Contact[] }>(
+      "GET",
+      "/v1/admin/contacts",
+    );
+    expect(
+      listedAfterMerge.contacts.some((c) => c.id === duplicate.contact.id),
+    ).toBe(false);
+
+    const deleted = await handleDemoRequest<{ deleted: boolean }>(
+      "DELETE",
+      `/v1/admin/contacts/${first.contact.id}`,
+    );
+    expect(deleted.deleted).toBe(true);
+  });
+
+  it("supports stateful Groups create, update, add/remove member, and delete", async () => {
+    const created = await handleDemoRequest<{ group: AdminGroup }>(
+      "POST",
+      "/v1/admin/groups",
+      undefined,
+      {
+        groupType: "workspace",
+        groupKey: "acme-ws",
+        displayName: "Acme Workspace",
+        properties: { tier: "growth", seats: 10 },
+      },
+    );
+    expect(created.group.groupType).toBe("workspace");
+    expect(created.group.groupKey).toBe("acme-ws");
+    expect(created.group.displayName).toBe("Acme Workspace");
+
+    const updated = await handleDemoRequest<{ group: AdminGroup }>(
+      "PATCH",
+      "/v1/admin/groups/workspace/acme-ws",
+      undefined,
+      {
+        displayName: "Acme Global",
+        properties: { tier: "enterprise", region: "us" },
+        replaceProperties: true,
+      },
+    );
+    expect(updated.group.displayName).toBe("Acme Global");
+    expect(updated.group.properties).toEqual({
+      tier: "enterprise",
+      region: "us",
+    });
+
+    const added = await handleDemoRequest<{
+      membership: AdminGroupMembership;
+      created: boolean;
+    }>("POST", "/v1/admin/groups/workspace/acme-ws/members", undefined, {
+      contactId: "cnt_01",
+      role: "admin",
+    });
+    expect(added.created).toBe(true);
+    expect(added.membership.role).toBe("admin");
+
+    const detail = await handleDemoRequest<{ group: AdminGroupDetail }>(
+      "GET",
+      "/v1/admin/groups/workspace/acme-ws",
+    );
+    expect(detail.group.memberCount).toBe(1);
+    expect(detail.group.recentMembers[0]?.contactId).toBe("cnt_01");
+
+    const removed = await handleDemoRequest<{ removed: boolean }>(
+      "DELETE",
+      "/v1/admin/groups/workspace/acme-ws/members/cnt_01",
+    );
+    expect(removed.removed).toBe(true);
+
+    const deleted = await handleDemoRequest<{ deleted: boolean }>(
+      "DELETE",
+      "/v1/admin/groups/workspace/acme-ws",
+    );
+    expect(deleted.deleted).toBe(true);
+  });
+
+  it("supports outbound webhooks CRUD, test fire, and signing secret rotation", async () => {
+    const initial = await handleDemoRequest<{ endpoints: WebhookEndpoint[] }>(
+      "GET",
+      "/v1/admin/webhooks",
+    );
+    expect(initial.endpoints.length).toBeGreaterThanOrEqual(2);
+
+    const created = await handleDemoRequest<CreatedWebhookEndpoint>(
+      "POST",
+      "/v1/admin/webhooks",
+      undefined,
+      {
+        url: "https://hooks.example.com/events",
+        description: "Test sink",
+        eventTypes: ["email.delivered", "email.bounced"],
+      },
+    );
+    expect(created.url).toBe("https://hooks.example.com/events");
+    expect(created.status).toBe("enabled");
+    expect(created.secret).toMatch(/^whsec_/);
+
+    const patched = await handleDemoRequest<WebhookEndpoint>(
+      "PATCH",
+      `/v1/admin/webhooks/${created.id}`,
+      undefined,
+      { disabled: true, description: "Paused sink" },
+    );
+    expect(patched.status).toBe("disabled");
+    expect(patched.description).toBe("Paused sink");
+
+    const tested = await handleDemoRequest<{
+      enqueued: boolean;
+      eventType: string;
+    }>("POST", `/v1/admin/webhooks/${created.id}/test`);
+    expect(tested.enqueued).toBe(true);
+    expect(tested.eventType).toBe("webhook.test");
+
+    const rotated = await handleDemoRequest<RotatedWebhookSecret>(
+      "POST",
+      `/v1/admin/webhooks/${created.id}/rotate-secret`,
+    );
+    expect(rotated.id).toBe(created.id);
+    expect(rotated.secret).toMatch(/^whsec_/);
+    expect(rotated.secret).not.toBe(created.secret);
+
+    const deleted = await handleDemoRequest<{ deleted: boolean }>(
+      "DELETE",
+      `/v1/admin/webhooks/${created.id}`,
+    );
+    expect(deleted.deleted).toBe(true);
+  });
+
+  it("supports alert rules CRUD and alert history filtering", async () => {
+    const initial = await handleDemoRequest<{ rules: AlertRule[] }>(
+      "GET",
+      "/v1/admin/alerts/rules",
+    );
+    expect(initial.rules.length).toBeGreaterThanOrEqual(2);
+
+    const created = await handleDemoRequest<{ rule: AlertRule }>(
+      "POST",
+      "/v1/admin/alerts/rules",
+      undefined,
+      {
+        name: "Delivery drop alert",
+        type: "delivery_issue",
+        threshold: { minDeliveryRate: 0.92, windowMinutes: 30 },
+        channel: "email",
+        channelConfig: { to: "alerts@forgeline.dev" },
+        cooldownMinutes: 45,
+      },
+    );
+    expect(created.rule.name).toBe("Delivery drop alert");
+    expect(created.rule.enabled).toBe(true);
+    expect(created.rule.cooldownMinutes).toBe(45);
+
+    const updated = await handleDemoRequest<{ rule: AlertRule }>(
+      "PATCH",
+      `/v1/admin/alerts/rules/${created.rule.id}`,
+      undefined,
+      { enabled: false, cooldownMinutes: 90 },
+    );
+    expect(updated.rule.enabled).toBe(false);
+    expect(updated.rule.cooldownMinutes).toBe(90);
+
+    const history = await handleDemoRequest<{
+      history: AlertHistoryEntry[];
+      total: number;
+    }>("GET", "/v1/admin/alerts/history", { ruleId: "alr_02" });
+    expect(history.history.length).toBeGreaterThanOrEqual(1);
+    expect(history.history.every((h) => h.alertRuleId === "alr_02")).toBe(true);
+
+    const deleted = await handleDemoRequest<{ deleted: boolean }>(
+      "DELETE",
+      `/v1/admin/alerts/rules/${created.rule.id}`,
+    );
+    expect(deleted.deleted).toBe(true);
+  });
+
+  it("supports single JSON and bulk CSV suppression imports", async () => {
+    const jsonImport = await handleDemoRequest<SuppressionImportResponse>(
+      "POST",
+      "/v1/admin/suppressions/import",
+      undefined,
+      {
+        format: "json",
+        data: JSON.stringify([
+          { email: "complained-user@example.com", reason: "complained" },
+        ]),
+      },
+    );
+    expect(jsonImport.jobId).toBeTruthy();
+
+    const csvImport = await handleDemoRequest<SuppressionImportResponse>(
+      "POST",
+      "/v1/admin/suppressions/import",
+      undefined,
+      {
+        format: "csv",
+        data: "email,reason\ncsv-bounce@example.com,bounced\ncsv-unsub@example.com,unsubscribed",
+        fileName: "suppressions.csv",
+      },
+    );
+    expect(csvImport.jobId).toBeTruthy();
+
+    const complained = await handleDemoRequest<{ suppressions: Suppression[] }>(
+      "GET",
+      "/v1/admin/suppressions",
+      { type: "complained" },
+    );
+    expect(
+      complained.suppressions.some(
+        (s) => s.email === "complained-user@example.com",
+      ),
+    ).toBe(true);
+
+    const bounced = await handleDemoRequest<{ suppressions: Suppression[] }>(
+      "GET",
+      "/v1/admin/suppressions",
+      { type: "bounced" },
+    );
+    expect(
+      bounced.suppressions.some((s) => s.email === "csv-bounce@example.com"),
+    ).toBe(true);
+
+    const unsub = await handleDemoRequest<{ suppressions: Suppression[] }>(
+      "GET",
+      "/v1/admin/suppressions",
+      { type: "unsubscribed" },
+    );
+    expect(
+      unsub.suppressions.some((s) => s.email === "csv-unsub@example.com"),
+    ).toBe(true);
+  });
+
+  it("supports API key rotation with grace period and one-time replacement key", async () => {
+    const created = await handleDemoRequest<ApiKey & { key: string }>(
+      "POST",
+      "/v1/admin/api-keys",
+      undefined,
+      { name: "Rotatable key", scopes: ["read", "journey-admin"] },
+    );
+
+    const rotated = await handleDemoRequest<RotatedApiKey>(
+      "POST",
+      `/v1/admin/api-keys/${created.id}/rotate`,
+      undefined,
+      { gracePeriodSeconds: 3600 },
+    );
+    expect(rotated.id).not.toBe(created.id);
+    expect(rotated.name).toBe("Rotatable key");
+    expect(rotated.scopes).toEqual(["read", "journey-admin"]);
+    expect(rotated.key).toMatch(/^hsk_demo_/);
+    expect(rotated.rotatedFrom.id).toBe(created.id);
+    expect(rotated.rotatedFrom.expiresAt).toBeTruthy();
+
+    const list = await handleDemoRequest<{ keys: ApiKey[] }>(
+      "GET",
+      "/v1/admin/api-keys",
+    );
+    const oldEntry = list.keys.find((k) => k.id === created.id);
+    expect(oldEntry?.expiresAt).toBe(rotated.rotatedFrom.expiresAt);
   });
 });

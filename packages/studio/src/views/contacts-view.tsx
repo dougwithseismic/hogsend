@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   EmptyState,
@@ -23,6 +23,7 @@ import { getDealsStats, listContacts, qk } from "@/lib/admin-api";
 import { formatRelative } from "@/lib/format";
 import { DEFAULT_STAGES, stageLabel } from "@/lib/stages";
 import { ContactDetailDrawer } from "./contacts/contact-detail-drawer";
+import { ContactFormDrawer } from "./contacts/contact-form-drawer";
 
 export function ContactsView({
   /** Deep-linked contact (`?contact=<uuid>`) whose drawer opens on load. */
@@ -48,6 +49,7 @@ export function ContactsView({
   const [scoreProperty, setScoreProperty] = useState("");
   const [scoreDir, setScoreDir] = useState<"asc" | "desc">("desc");
   const [selectedId, setSelectedId] = useState<string | null>(initialContactId);
+  const [createOpen, setCreateOpen] = useState(false);
   const { selectedStreamId } = useStreamScope();
 
   // The deployment's configured pipeline ladder drives the stage options.
@@ -114,7 +116,13 @@ export function ContactsView({
     <div className="space-y-6">
       <PageHeader
         title="Contacts"
-        description="Search contacts and review their full activity timeline."
+        description="Search contacts, edit profiles, merge duplicates, and review their full activity timeline."
+        action={
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="h-4 w-4" />
+            New Contact
+          </Button>
+        }
       />
 
       <div className="flex flex-wrap items-center gap-3">
@@ -263,6 +271,11 @@ export function ContactsView({
       <ContactDetailDrawer
         contactId={selectedId}
         onClose={() => setSelectedId(null)}
+      />
+
+      <ContactFormDrawer
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
       />
     </div>
   );

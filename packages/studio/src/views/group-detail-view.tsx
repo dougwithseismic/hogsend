@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Users } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, Pencil, Trash2, UserPlus, Users, X } from "lucide-react";
 import { useState } from "react";
+import { ContactPicker } from "@/components/contact-picker";
 import { PropertyTable } from "@/components/property-table";
 import { StatCard } from "@/components/stat-card";
 import {
@@ -10,7 +11,10 @@ import {
   PageHeader,
   TableSkeleton,
 } from "@/components/states";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -19,14 +23,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getGroup, qk } from "@/lib/admin-api";
+import { useToast } from "@/components/ui/toast";
+import {
+  addGroupMember,
+  type Contact,
+  deleteGroup,
+  getGroup,
+  qk,
+  removeGroupMember,
+} from "@/lib/admin-api";
+import { ApiError } from "@/lib/api";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { ContactDetailDrawer } from "./contacts/contact-detail-drawer";
+import { GroupFormDrawer } from "./groups/group-form-drawer";
 
 /**
- * Observe-only Group detail — the header + stats, the group's property bag, and
- * its recent members / recent tagged events. Read-only: no membership or
- * property mutations. Mirrors journey-detail-view.tsx / campaign-detail-view.tsx.
+ * Interactive Group detail — edit traits, delete the group, and add/remove
+ * members alongside the group's stats, properties, and recent tagged events.
  */
 export function GroupDetailView({
   groupType,
@@ -35,13 +48,124 @@ export function GroupDetailView({
   groupType: string;
   groupKey: string;
 }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   const [selectedContactId, setSelectedContactId] = useState<string | null>(
+    null,
+  );
+  const [editOpen, setEditOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [memberPickerValue, setMemberPickerValue] = useState("");
+  const [pickedContact, setPickedContact] = useState<Contact | null>(null);
+  const [memberRole, setMemberRole] = useState("");
+  const [removingContactId, setRemovingContactId] = useState<string | null>(
     null,
   );
 
   const query = useQuery({
     queryKey: qk.group(groupType, groupKey),
     queryFn: () => getGroup(groupType, groupKey),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteGroup(groupType, groupKey),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["groups"] });
+      void queryClient.invalidateQueries({ queryKey: qk.groupTypes });
+      toast({
+        title: "Group deleted",
+        description: `${group?.displayName || groupKey} has been removed.`,
+      });
+      setConfirmDelete(false);
+      void navigate({ to: "/groups" });
+    },
+    onError: (err) => {
+      toast({
+        variant: "error",
+        title: "Delete failed",
+        description:
+          err instanceof ApiError ? err.message : "Could not delete group.",
+      });
+      setConfirmDelete(false);
+    },
+  });
+
+  const addMemberMutation = useMutation({
+    mutationFn: () => {
+      if (!pickedContact) {
+        throw new Error("Select a contact to add.");
+      }
+      return addGroupMember(groupType, groupKey, {
+        contactId: pickedContact.id,
+        ...(memberRole.trim() ? { role: memberRole.trim() } : {}),
+      });
+    },
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({
+        queryKey: qk.group(groupType, groupKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["groups"] });
+      if (pickedContact) {
+        void queryClient.invalidateQueries({
+          queryKey: qk.contact(pickedContact.id),
+        });
+      }
+      toast({
+        title: res.created ? "Member added" : "Already a member",
+        description: pickedContact
+          ? (pickedContact.email ??
+            pickedContact.externalId ??
+            pickedContact.id)
+          : undefined,
+      });
+      setMemberPickerValue("");
+      setPickedContact(null);
+      setMemberRole("");
+      setAddMemberOpen(false);
+    },
+    onError: (err) => {
+      toast({
+        variant: "error",
+        title: "Could not add member",
+        description:
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Unexpected error.",
+      });
+    },
+  });
+
+  const removeMemberMutation = useMutation({
+    mutationFn: (contactId: string) => {
+      setRemovingContactId(contactId);
+      return removeGroupMember(groupType, groupKey, contactId);
+    },
+    onSuccess: (_res, contactId) => {
+      void queryClient.invalidateQueries({
+        queryKey: qk.group(groupType, groupKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["groups"] });
+      void queryClient.invalidateQueries({ queryKey: qk.contact(contactId) });
+      toast({
+        title: "Member removed",
+      });
+    },
+    onError: (err) => {
+      toast({
+        variant: "error",
+        title: "Could not remove member",
+        description:
+          err instanceof ApiError ? err.message : "Unexpected error.",
+      });
+    },
+    onSettled: () => {
+      setRemovingContactId(null);
+    },
   });
 
   const group = query.data?.group;
@@ -65,6 +189,21 @@ export function GroupDetailView({
           <PageHeader
             title={group.displayName || group.groupKey}
             description={group.groupKey}
+            action={
+              <div className="flex items-center gap-2">
+                <Button variant="outline" onClick={() => setEditOpen(true)}>
+                  <Pencil className="h-4 w-4" />
+                  Edit Group
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete Group
+                </Button>
+              </div>
+            }
           />
 
           <div className="flex flex-wrap items-center gap-2">
@@ -106,13 +245,75 @@ export function GroupDetailView({
           </Card>
 
           <Card>
-            <CardHeader>
-              <CardTitle>Members</CardTitle>
-              <p className="text-xs text-white/40">
-                Most recently joined contacts in this group.
-              </p>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+              <div className="space-y-1">
+                <CardTitle>Members</CardTitle>
+                <p className="text-xs text-white/40">
+                  Most recently joined contacts in this group.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setAddMemberOpen((prev) => !prev)}
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Add Member
+              </Button>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-4">
+              {addMemberOpen ? (
+                <form
+                  className="flex flex-wrap items-center gap-2 rounded-md border border-hairline-faint bg-white/[0.02] p-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addMemberMutation.mutate();
+                  }}
+                >
+                  <ContactPicker
+                    ariaLabel="Contact to add"
+                    className="min-w-[16rem] flex-1"
+                    value={memberPickerValue}
+                    placeholder="Pick a contact by email or external ID…"
+                    allowClear
+                    onChange={(next) => {
+                      setMemberPickerValue(next);
+                      if (!next) setPickedContact(null);
+                    }}
+                    onPick={(c) => setPickedContact(c)}
+                  />
+                  <Input
+                    aria-label="Member role"
+                    placeholder="Role (optional, e.g. admin)"
+                    className="w-48"
+                    value={memberRole}
+                    onChange={(e) => setMemberRole(e.target.value)}
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!pickedContact || addMemberMutation.isPending}
+                  >
+                    {addMemberMutation.isPending ? "Adding…" : "Add"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8 text-white/50 hover:text-white"
+                    aria-label="Cancel add member"
+                    onClick={() => {
+                      setAddMemberOpen(false);
+                      setMemberPickerValue("");
+                      setPickedContact(null);
+                      setMemberRole("");
+                    }}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </form>
+              ) : null}
+
               {group.recentMembers.length === 0 ? (
                 <EmptyState
                   title="No members"
@@ -125,6 +326,7 @@ export function GroupDetailView({
                       <TableHead>Contact</TableHead>
                       <TableHead>Role</TableHead>
                       <TableHead>Joined</TableHead>
+                      <TableHead className="w-24 text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -149,6 +351,22 @@ export function GroupDetailView({
                         </TableCell>
                         <TableCell className="text-white/60">
                           {formatDateTime(m.joinedAt)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs text-white/50 hover:bg-red-500/10 hover:text-red-400"
+                            disabled={removingContactId === m.contactId}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeMemberMutation.mutate(m.contactId);
+                            }}
+                          >
+                            {removingContactId === m.contactId
+                              ? "Removing…"
+                              : "Remove"}
+                          </Button>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -205,6 +423,25 @@ export function GroupDetailView({
       <ContactDetailDrawer
         contactId={selectedContactId}
         onClose={() => setSelectedContactId(null)}
+      />
+
+      {group ? (
+        <GroupFormDrawer
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          group={group}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={() => deleteMutation.mutate()}
+        title="Delete this group?"
+        description={`Soft-deletes ${group?.displayName || groupKey} (${groupType}). Existing contacts are unaffected.`}
+        confirmLabel="Delete group"
+        destructive
+        loading={deleteMutation.isPending}
       />
     </div>
   );

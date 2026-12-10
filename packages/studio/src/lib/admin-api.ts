@@ -1069,6 +1069,77 @@ export function listGroupMembers(
   );
 }
 
+export type CreateGroupBody = {
+  groupType: string;
+  groupKey: string;
+  displayName?: string;
+  properties?: Record<string, unknown>;
+};
+
+export function createGroup(body: CreateGroupBody) {
+  return api.post<{ group: AdminGroup }>("/v1/admin/groups", { json: body });
+}
+
+export type UpdateGroupBody = {
+  displayName?: string | null;
+  properties?: Record<string, unknown>;
+  replaceProperties?: boolean;
+};
+
+export function updateGroup(
+  groupType: string,
+  groupKey: string,
+  body: UpdateGroupBody,
+) {
+  return api.patch<{ group: AdminGroup }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}`,
+    { json: body },
+  );
+}
+
+export function deleteGroup(groupType: string, groupKey: string) {
+  return api.delete<{ deleted: boolean }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}`,
+  );
+}
+
+export type AdminGroupMembership = {
+  id: string;
+  groupId: string;
+  contactId: string;
+  role: string | null;
+  joinedAt: string;
+};
+
+export function addGroupMember(
+  groupType: string,
+  groupKey: string,
+  body: { contactId: string; role?: string },
+) {
+  return api.post<{ membership: AdminGroupMembership; created: boolean }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}/members`,
+    { json: body },
+  );
+}
+
+export function removeGroupMember(
+  groupType: string,
+  groupKey: string,
+  contactId: string,
+) {
+  return api.delete<{ removed: boolean }>(
+    `/v1/admin/groups/${encodeURIComponent(groupType)}/${encodeURIComponent(
+      groupKey,
+    )}/members/${encodeURIComponent(contactId)}`,
+  );
+}
+
 // --- Referrals -----------------------------------------------------------
 
 /**
@@ -1467,6 +1538,83 @@ export function updateContactPreferences(
   );
 }
 
+export type CreateContactBody = {
+  email?: string;
+  externalId?: string;
+  properties?: Record<string, unknown>;
+};
+
+export function createContact(body: CreateContactBody) {
+  return api.post<{ contact: Contact }>("/v1/admin/contacts", { json: body });
+}
+
+export type UpdateContactBody = {
+  email?: string;
+  properties?: Record<string, unknown>;
+};
+
+export function updateContact(id: string, body: UpdateContactBody) {
+  return api.patch<{ contact: Contact }>(
+    `/v1/admin/contacts/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function deleteContact(id: string) {
+  return api.delete<{ deleted: boolean }>(
+    `/v1/admin/contacts/${encodeURIComponent(id)}`,
+  );
+}
+
+export type MergeContactsBody = {
+  primaryContactId: string;
+  duplicateContactId: string;
+  /** Optional contact snapshots used for cross-key upsert fallback when the
+   * engine lacks a standalone `/v1/admin/identity/merge` route. */
+  primary?: Contact;
+  duplicate?: Contact;
+};
+
+export async function mergeContacts(
+  body: MergeContactsBody,
+): Promise<{ contact: Contact; merged: boolean }> {
+  try {
+    return await api.post<{ contact: Contact; merged: boolean }>(
+      "/v1/admin/identity/merge",
+      {
+        json: {
+          primaryContactId: body.primaryContactId,
+          duplicateContactId: body.duplicateContactId,
+        },
+      },
+    );
+  } catch (err) {
+    // Fallback for engines where POST /v1/admin/identity/merge is not mounted:
+    // if the pair holds disjoint externalId + email keys, POST /v1/admin/contacts
+    // resolves and merges them atomically through the identity resolver.
+    const status =
+      err && typeof err === "object" && "status" in err
+        ? (err as { status: unknown }).status
+        : undefined;
+    if (status === 404 && body.primary && body.duplicate) {
+      const pair =
+        body.primary.externalId && body.duplicate.email
+          ? { externalId: body.primary.externalId, email: body.duplicate.email }
+          : body.duplicate.externalId && body.primary.email
+            ? {
+                externalId: body.duplicate.externalId,
+                email: body.primary.email,
+              }
+            : null;
+      if (pair) {
+        const res = await createContact(pair);
+        return { contact: res.contact, merged: true };
+      }
+    }
+    throw err;
+  }
+}
+
 // --- Lists (defined subscription lists) ----------------------------------
 
 /**
@@ -1509,6 +1657,252 @@ export function listSuppressions(type: string | undefined) {
     limit: number;
     offset: number;
   }>("/v1/admin/suppressions", { query: { type, limit: 200 } });
+}
+
+export type SuppressionReason = "unsubscribed" | "bounced" | "complained";
+
+export type SuppressionImportResponse = {
+  jobId: string;
+  status: string;
+};
+
+export function importSuppressions(body: {
+  format: "csv" | "json";
+  data: string;
+  fileName?: string;
+}) {
+  return api.post<SuppressionImportResponse>("/v1/admin/suppressions/import", {
+    json: body,
+  });
+}
+
+// --- Outbound webhooks ---------------------------------------------------
+
+/**
+ * Exact 35-event catalog mirrored from
+ * `packages/engine/src/lib/webhook-signing.ts`. Kept local because Studio
+ * ships as a standalone SPA dist and does not bundle engine source.
+ */
+export const WEBHOOK_EVENT_TYPES = [
+  "contact.created",
+  "contact.updated",
+  "contact.deleted",
+  "contact.unsubscribed",
+  "contact.subscribed",
+  "contact.control_group",
+  "contact.refined",
+  "email.sent",
+  "email.delivered",
+  "email.opened",
+  "email.clicked",
+  "email.action",
+  "email.bounced",
+  "email.complained",
+  "email.replied",
+  "sms.sent",
+  "sms.delivered",
+  "sms.failed",
+  "sms.clicked",
+  "journey.completed",
+  "journey.heldout",
+  "bucket.entered",
+  "bucket.left",
+  "link.clicked",
+  "link.arrived",
+  "funnel.stage_changed",
+  "deal.quoted",
+  "deal.sold",
+  "group.identified",
+  "group.member_added",
+  "group.member_removed",
+  "account.linked",
+  "account.unlinked",
+  "account.link_failed",
+  "referral.touched",
+  "referral.bound",
+  "referral.qualified",
+  "referral.converted",
+  "referral.tree_converted",
+  "referral.rejected",
+  "impact.digest",
+] as const;
+
+export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+
+export type WebhookEndpoint = {
+  id: string;
+  url: string;
+  description: string | null;
+  eventTypes: string[];
+  secretPrefix: string | null;
+  kind: string;
+  config: Record<string, unknown> | null;
+  status: "enabled" | "disabled";
+  organizationId: string | null;
+  lastDeliveryAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CreatedWebhookEndpoint = WebhookEndpoint & {
+  secret?: string;
+};
+
+export type RotatedWebhookSecret = {
+  id: string;
+  secret: string;
+  secretPrefix: string;
+};
+
+export function listWebhooks() {
+  return api.get<{
+    endpoints: WebhookEndpoint[];
+    total: number;
+    limit: number;
+    offset: number;
+  }>("/v1/admin/webhooks", { query: { limit: 100, includeDisabled: "true" } });
+}
+
+export function createWebhook(body: {
+  url: string;
+  eventTypes: WebhookEventType[];
+  description?: string;
+  disabled?: boolean;
+  kind?: string;
+  config?: Record<string, unknown>;
+}) {
+  return api.post<CreatedWebhookEndpoint>("/v1/admin/webhooks", { json: body });
+}
+
+export function updateWebhook(
+  id: string,
+  body: {
+    url?: string;
+    eventTypes?: WebhookEventType[];
+    description?: string | null;
+    disabled?: boolean;
+    kind?: string;
+    config?: Record<string, unknown> | null;
+  },
+) {
+  return api.patch<WebhookEndpoint>(
+    `/v1/admin/webhooks/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function deleteWebhook(id: string) {
+  return api.delete<{ deleted: boolean }>(
+    `/v1/admin/webhooks/${encodeURIComponent(id)}`,
+  );
+}
+
+export function rotateWebhookSecret(id: string) {
+  return api.post<RotatedWebhookSecret>(
+    `/v1/admin/webhooks/${encodeURIComponent(id)}/rotate-secret`,
+  );
+}
+
+export function testWebhook(id: string) {
+  return api.post<{ enqueued: boolean; eventType: "webhook.test" }>(
+    `/v1/admin/webhooks/${encodeURIComponent(id)}/test`,
+  );
+}
+
+// --- Alerts --------------------------------------------------------------
+
+export type AlertRuleType =
+  | "bounce_rate_exceeded"
+  | "journey_failure_spike"
+  | "delivery_issue"
+  | "high_complaint_rate";
+
+export type AlertChannel = "webhook" | "slack" | "email";
+
+export type AlertRule = {
+  id: string;
+  name: string;
+  type: AlertRuleType | string;
+  threshold: Record<string, number>;
+  channel: AlertChannel | string;
+  channelConfig: Record<string, string>;
+  enabled: boolean;
+  cooldownMinutes: number;
+  lastFiredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AlertHistoryEntry = {
+  id: string;
+  alertRuleId: string;
+  payload: Record<string, unknown> | null;
+  deliveryStatus: string;
+  error: string | null;
+  createdAt: string;
+};
+
+export function listAlertRules() {
+  return api.get<{
+    rules: AlertRule[];
+    total: number;
+    limit: number;
+    offset: number;
+  }>("/v1/admin/alerts/rules", { query: { limit: 100 } });
+}
+
+export function createAlertRule(body: {
+  name: string;
+  type: AlertRuleType;
+  threshold: Record<string, number>;
+  channel: AlertChannel;
+  channelConfig: Record<string, string>;
+  cooldownMinutes?: number;
+}) {
+  return api.post<{ rule: AlertRule }>("/v1/admin/alerts/rules", {
+    json: body,
+  });
+}
+
+export function updateAlertRule(
+  id: string,
+  body: {
+    name?: string;
+    threshold?: Record<string, number>;
+    channelConfig?: Record<string, string>;
+    enabled?: boolean;
+    cooldownMinutes?: number;
+  },
+) {
+  return api.patch<{ rule: AlertRule }>(
+    `/v1/admin/alerts/rules/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function deleteAlertRule(id: string) {
+  return api.delete<{ deleted: boolean }>(
+    `/v1/admin/alerts/rules/${encodeURIComponent(id)}`,
+  );
+}
+
+export function listAlertHistory(filters?: {
+  ruleId?: string;
+  limit?: number;
+  offset?: number;
+}) {
+  return api.get<{
+    history: AlertHistoryEntry[];
+    total: number;
+    limit: number;
+    offset: number;
+  }>("/v1/admin/alerts/history", {
+    query: {
+      ruleId: filters?.ruleId || undefined,
+      limit: filters?.limit ?? 100,
+      offset: filters?.offset ?? 0,
+    },
+  });
 }
 
 // --- API keys ------------------------------------------------------------
@@ -1555,6 +1949,24 @@ export function createApiKey(body: {
 export function revokeApiKey(id: string) {
   return api.delete<{ revoked: boolean }>(
     `/v1/admin/api-keys/${encodeURIComponent(id)}`,
+  );
+}
+
+export type RotatedApiKey = CreatedApiKey & {
+  allowedOrigins: string[] | null;
+  rotatedFrom: {
+    id: string;
+    expiresAt: string;
+  };
+};
+
+export function rotateApiKey(
+  id: string,
+  body?: { gracePeriodSeconds?: number; expiresAt?: string },
+) {
+  return api.post<RotatedApiKey>(
+    `/v1/admin/api-keys/${encodeURIComponent(id)}/rotate`,
+    { json: body ?? {} },
   );
 }
 
@@ -2618,6 +3030,10 @@ export const qk = {
   contactTimeline: (id: string) => ["contact-timeline", id] as const,
   lists: ["lists"] as const,
   suppressions: (type: string) => ["suppressions", type] as const,
+  webhooks: ["webhooks"] as const,
+  alertRules: ["alert-rules"] as const,
+  alertHistory: (ruleId?: string) =>
+    ["alert-history", ruleId ?? "all"] as const,
   apiKeys: ["api-keys"] as const,
   fxSetting: ["fx-setting"] as const,
   domain: ["domain"] as const,

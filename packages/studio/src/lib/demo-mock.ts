@@ -1,5 +1,7 @@
 import type {
   AdminGroupDetail,
+  AlertHistoryEntry,
+  AlertRule,
   ApiKey,
   AttributionRow,
   BlueprintDetail,
@@ -52,6 +54,7 @@ import type {
   TemplatePreview,
   TemplateReport,
   TimelineEntry,
+  WebhookEndpoint,
 } from "./admin-api";
 
 /**
@@ -79,6 +82,9 @@ type DemoState = {
   events: EventListItem[];
   flags: Flag[];
   suppressions: Suppression[];
+  webhooks: WebhookEndpoint[];
+  alertRules: AlertRule[];
+  alertHistory: AlertHistoryEntry[];
   apiKeys: ApiKey[];
   blueprints: BlueprintListItem[];
   campaigns: Campaign[];
@@ -952,6 +958,117 @@ function createInitialState(): DemoState {
     }
   }
 
+  const webhooks: WebhookEndpoint[] = [
+    {
+      id: "wh_01",
+      url: "https://api.forgeline.dev/hooks/hogsend-events",
+      description: "Primary lifecycle event sink for billing & CRM sync",
+      eventTypes: [
+        "contact.created",
+        "contact.unsubscribed",
+        "email.delivered",
+        "email.bounced",
+        "email.complained",
+        "journey.completed",
+      ],
+      secretPrefix: "whsec_4f9a2c",
+      kind: "webhook",
+      config: null,
+      status: "enabled",
+      organizationId: null,
+      lastDeliveryAt: isoAgo(7),
+      createdAt: isoAgo(60 * 24 * 30),
+      updatedAt: isoAgo(7),
+    },
+    {
+      id: "wh_02",
+      url: "https://staging.forgeline.dev/hooks/hogsend",
+      description: "Staging replay target (paused outside release windows)",
+      eventTypes: ["email.bounced", "email.complained", "referral.converted"],
+      secretPrefix: "whsec_91bc0e",
+      kind: "webhook",
+      config: null,
+      status: "disabled",
+      organizationId: null,
+      lastDeliveryAt: isoAgo(60 * 48),
+      createdAt: isoAgo(60 * 24 * 12),
+      updatedAt: isoAgo(60 * 48),
+    },
+  ];
+
+  const alertRules: AlertRule[] = [
+    {
+      id: "alr_01",
+      name: "Bounce rate spike",
+      type: "bounce_rate_exceeded",
+      threshold: { rate: 0.05, windowMinutes: 60 },
+      channel: "slack",
+      channelConfig: {
+        webhookUrl: "https://hooks.slack.com/services/T000/B000/forgeline-ops",
+      },
+      enabled: true,
+      cooldownMinutes: 60,
+      lastFiredAt: isoAgo(60 * 26),
+      createdAt: isoAgo(60 * 24 * 20),
+      updatedAt: isoAgo(60 * 26),
+    },
+    {
+      id: "alr_02",
+      name: "Journey failures",
+      type: "journey_failure_spike",
+      threshold: { count: 5, windowMinutes: 30 },
+      channel: "webhook",
+      channelConfig: {
+        url: "https://api.forgeline.dev/ops/pagerduty-bridge",
+      },
+      enabled: true,
+      cooldownMinutes: 30,
+      lastFiredAt: isoAgo(60 * 8),
+      createdAt: isoAgo(60 * 24 * 18),
+      updatedAt: isoAgo(60 * 8),
+    },
+    {
+      id: "alr_03",
+      name: "Complaint rate guard",
+      type: "high_complaint_rate",
+      threshold: { rate: 0.01, windowMinutes: 60 },
+      channel: "email",
+      channelConfig: { to: "ops@forgeline.dev" },
+      enabled: false,
+      cooldownMinutes: 120,
+      lastFiredAt: null,
+      createdAt: isoAgo(60 * 24 * 10),
+      updatedAt: isoAgo(60 * 24 * 5),
+    },
+  ];
+
+  const alertHistory: AlertHistoryEntry[] = [
+    {
+      id: "alh_01",
+      alertRuleId: "alr_02",
+      payload: { failures: 6, threshold: 5, windowMinutes: 30 },
+      deliveryStatus: "sent",
+      error: null,
+      createdAt: isoAgo(60 * 8),
+    },
+    {
+      id: "alh_02",
+      alertRuleId: "alr_01",
+      payload: { bounced: 14, total: 240, rate: 0.0583, threshold: 0.05 },
+      deliveryStatus: "sent",
+      error: null,
+      createdAt: isoAgo(60 * 26),
+    },
+    {
+      id: "alh_03",
+      alertRuleId: "alr_02",
+      payload: { failures: 5, threshold: 5, windowMinutes: 30 },
+      deliveryStatus: "failed",
+      error: "HTTP 502 from pagerduty-bridge",
+      createdAt: isoAgo(60 * 74),
+    },
+  ];
+
   return {
     journeys,
     buckets,
@@ -961,6 +1078,9 @@ function createInitialState(): DemoState {
     events,
     flags,
     suppressions,
+    webhooks,
+    alertRules,
+    alertHistory,
     apiKeys,
     blueprints,
     campaigns,
@@ -2240,8 +2360,117 @@ export async function handleDemoRequest<T>(
     return report as T;
   }
 
+  // Identity merge
+  if (clean === "/v1/admin/identity/merge" && m === "POST") {
+    const payload = (body ?? {}) as {
+      primaryContactId?: string;
+      duplicateContactId?: string;
+    };
+    const primary = state.contacts.find(
+      (c) => c.id === payload.primaryContactId,
+    );
+    const duplicate = state.contacts.find(
+      (c) => c.id === payload.duplicateContactId,
+    );
+    if (!primary || !duplicate || primary.id === duplicate.id) {
+      throw Object.assign(new Error("Invalid merge contacts"), { status: 400 });
+    }
+    const now = new Date().toISOString();
+    primary.email = primary.email ?? duplicate.email;
+    primary.externalId = primary.externalId ?? duplicate.externalId;
+    primary.properties = {
+      ...duplicate.properties,
+      ...primary.properties,
+    };
+    primary.updatedAt = now;
+    primary.lastSeenAt = now;
+    // Transfer group memberships from duplicate to primary
+    for (const g of state.groups) {
+      const dupIdx = g.recentMembers.findIndex(
+        (mem) => mem.contactId === duplicate.id,
+      );
+      if (dupIdx !== -1) {
+        const [dupMember] = g.recentMembers.splice(dupIdx, 1);
+        const alreadyIn = g.recentMembers.some(
+          (mem) => mem.contactId === primary.id,
+        );
+        if (alreadyIn) {
+          g.memberCount = Math.max(0, g.memberCount - 1);
+        } else if (dupMember) {
+          g.recentMembers.unshift({
+            contactId: primary.id,
+            email: primary.email,
+            externalId: primary.externalId,
+            role: dupMember.role,
+            joinedAt: dupMember.joinedAt,
+          });
+        }
+      }
+    }
+    state.contacts = state.contacts.filter((c) => c.id !== duplicate.id);
+    state.preferences.delete(duplicate.id);
+    return { contact: primary, merged: true } as T;
+  }
+
   // Contacts
   if (clean === "/v1/admin/contacts") {
+    if (m === "POST") {
+      const payload = (body ?? {}) as {
+        email?: string;
+        externalId?: string;
+        properties?: Record<string, unknown>;
+      };
+      const email = payload.email?.trim().toLowerCase() || null;
+      const externalId = payload.externalId?.trim() || null;
+      if (!email && !externalId) {
+        throw Object.assign(
+          new Error("Provide at least one of externalId or email"),
+          { status: 400 },
+        );
+      }
+      const now = new Date().toISOString();
+      const applyProps = (
+        base: Record<string, unknown>,
+        patch?: Record<string, unknown>,
+      ) => {
+        const next: Record<string, unknown> = { ...base };
+        for (const [k, v] of Object.entries(patch ?? {})) {
+          if (v === null || v === undefined) delete next[k];
+          else next[k] = v;
+        }
+        return next;
+      };
+      const existing = state.contacts.find(
+        (c) =>
+          (externalId && c.externalId === externalId) ||
+          (email && c.email?.toLowerCase() === email),
+      );
+      if (existing) {
+        if (email && !existing.email) existing.email = email;
+        if (externalId && !existing.externalId)
+          existing.externalId = externalId;
+        existing.properties = applyProps(
+          existing.properties,
+          payload.properties,
+        );
+        existing.lastSeenAt = now;
+        existing.updatedAt = now;
+        return { contact: existing } as T;
+      }
+      const created: Contact = {
+        id: `cnt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        externalId,
+        email,
+        properties: applyProps({}, payload.properties),
+        firstSeenAt: now,
+        lastSeenAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.contacts.unshift(created);
+      return { contact: created } as T;
+    }
+
     let list = [...state.contacts];
     if (query?.search) {
       const q = String(query.search).toLowerCase();
@@ -2357,7 +2586,74 @@ export async function handleDemoRequest<T>(
   const contactMatch = clean.match(/^\/v1\/admin\/contacts\/([^/]+)$/);
   if (contactMatch) {
     const id = decodeURIComponent(contactMatch[1]!);
-    const c = state.contacts.find((x) => x.id === id) ?? state.contacts[0]!;
+    const idx = state.contacts.findIndex(
+      (x) => x.id === id || x.externalId === id,
+    );
+    if (m === "PATCH") {
+      const c = idx !== -1 ? state.contacts[idx] : undefined;
+      if (!c) {
+        throw Object.assign(new Error("Contact not found"), { status: 404 });
+      }
+      const payload = (body ?? {}) as {
+        email?: string;
+        properties?: Record<string, unknown>;
+      };
+      if (payload.email !== undefined) {
+        c.email = payload.email.trim().toLowerCase() || null;
+      }
+      if (payload.properties) {
+        const next: Record<string, unknown> = { ...c.properties };
+        for (const [k, v] of Object.entries(payload.properties)) {
+          if (v === null || v === undefined) delete next[k];
+          else next[k] = v;
+        }
+        c.properties = next;
+      }
+      c.updatedAt = new Date().toISOString();
+      for (const g of state.groups) {
+        for (const mem of g.recentMembers) {
+          if (mem.contactId === c.id) {
+            mem.email = c.email;
+            mem.externalId = c.externalId;
+          }
+        }
+      }
+      return { contact: c } as T;
+    }
+    if (m === "DELETE") {
+      const c = idx !== -1 ? state.contacts[idx] : undefined;
+      if (!c) {
+        throw Object.assign(new Error("Contact not found"), { status: 404 });
+      }
+      state.contacts.splice(idx, 1);
+      state.preferences.delete(c.id);
+      for (const g of state.groups) {
+        const before = g.recentMembers.length;
+        g.recentMembers = g.recentMembers.filter(
+          (mem) => mem.contactId !== c.id,
+        );
+        if (g.recentMembers.length < before) {
+          g.memberCount = Math.max(0, g.memberCount - 1);
+        }
+      }
+      return { deleted: true } as T;
+    }
+    const c = (idx !== -1 ? state.contacts[idx] : state.contacts[0])!;
+    const memberships = state.groups
+      .flatMap((g) => {
+        const mem = g.recentMembers.find((x) => x.contactId === c.id);
+        if (!mem) return [];
+        return [
+          {
+            groupType: g.groupType,
+            groupKey: g.groupKey,
+            displayName: g.displayName,
+            role: mem.role,
+            joinedAt: mem.joinedAt,
+          },
+        ];
+      })
+      .sort((a, b) => a.groupType.localeCompare(b.groupType));
     return {
       contact: c,
       preferences: state.preferences.get(c.id) ?? null,
@@ -2365,15 +2661,7 @@ export async function handleDemoRequest<T>(
         totals: [{ currency: "USD", total: 1788, count: 6 }],
         lastValuedAt: isoAgo(14),
       },
-      groups: [
-        {
-          groupType: "company",
-          groupKey: "linearforge.dev",
-          displayName: "LinearForge",
-          role: "owner",
-          joinedAt: c.firstSeenAt,
-        },
-      ],
+      groups: memberships,
     } as T;
   }
 
@@ -2504,32 +2792,243 @@ export async function handleDemoRequest<T>(
 
   // Groups
   if (clean === "/v1/admin/groups/types") {
-    return {
-      types: [{ groupType: "company", count: state.groups.length }],
-    } as T;
+    const counts = new Map<string, number>();
+    for (const g of state.groups) {
+      counts.set(g.groupType, (counts.get(g.groupType) ?? 0) + 1);
+    }
+    const types = [...counts.entries()]
+      .map(([groupType, count]) => ({ groupType, count }))
+      .sort(
+        (a, b) => b.count - a.count || a.groupType.localeCompare(b.groupType),
+      );
+    return { types } as T;
   }
   if (clean === "/v1/admin/groups") {
+    if (m === "POST") {
+      const payload = (body ?? {}) as {
+        groupType?: string;
+        groupKey?: string;
+        displayName?: string;
+        properties?: Record<string, unknown>;
+      };
+      const groupType = payload.groupType?.trim();
+      const groupKey = payload.groupKey?.trim();
+      if (!groupType || !groupKey) {
+        throw Object.assign(new Error("groupType and groupKey are required"), {
+          status: 400,
+        });
+      }
+      const now = new Date().toISOString();
+      const existing = state.groups.find(
+        (g) => g.groupType === groupType && g.groupKey === groupKey,
+      );
+      if (existing) {
+        if (payload.displayName !== undefined) {
+          existing.displayName = payload.displayName.trim() || null;
+        }
+        if (payload.properties) {
+          existing.properties = {
+            ...existing.properties,
+            ...payload.properties,
+          };
+        }
+        existing.lastSeenAt = now;
+        return { group: existing } as T;
+      }
+      const created: AdminGroupDetail = {
+        id: `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        groupType,
+        groupKey,
+        displayName: payload.displayName?.trim() || null,
+        properties: { ...(payload.properties ?? {}) },
+        memberCount: 0,
+        revenueTotals: [],
+        revenueBase: 0,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        recentMembers: [],
+        recentEvents: [],
+      };
+      state.groups.unshift(created);
+      return { group: created } as T;
+    }
+
+    let list = [...state.groups];
+    if (query?.groupType) {
+      list = list.filter((g) => g.groupType === String(query.groupType));
+    }
+    if (query?.search) {
+      const q = String(query.search).toLowerCase();
+      list = list.filter(
+        (g) =>
+          g.groupKey.toLowerCase().includes(q) ||
+          (g.displayName ?? "").toLowerCase().includes(q),
+      );
+    }
+    const sort = String(query?.sort ?? "lastSeen");
+    const dir = query?.order === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      if (sort === "name") {
+        return (
+          (a.displayName || a.groupKey).localeCompare(
+            b.displayName || b.groupKey,
+          ) * dir
+        );
+      }
+      if (sort === "members") return (a.memberCount - b.memberCount) * dir;
+      if (sort === "revenue") {
+        const ra =
+          a.revenueBase ?? a.revenueTotals.reduce((acc, r) => acc + r.total, 0);
+        const rb =
+          b.revenueBase ?? b.revenueTotals.reduce((acc, r) => acc + r.total, 0);
+        return (ra - rb) * dir;
+      }
+      return a.lastSeenAt.localeCompare(b.lastSeenAt) * dir;
+    });
+    const limit = Number(query?.limit ?? 50);
+    const offset = Number(query?.offset ?? 0);
     return {
-      groups: state.groups,
-      total: state.groups.length,
-      limit: 50,
-      offset: 0,
+      groups: list.slice(offset, offset + limit),
+      total: list.length,
+      limit,
+      offset,
       fx: { baseCurrency: state.fxBase ?? "USD", asOf: dayIso(0) },
     } as T;
   }
+
+  const groupMemberDeleteMatch = clean.match(
+    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)\/members\/([^/]+)$/,
+  );
+  if (groupMemberDeleteMatch && m === "DELETE") {
+    const groupType = decodeURIComponent(groupMemberDeleteMatch[1]!);
+    const groupKey = decodeURIComponent(groupMemberDeleteMatch[2]!);
+    const contactId = decodeURIComponent(groupMemberDeleteMatch[3]!);
+    const g = state.groups.find(
+      (x) => x.groupType === groupType && x.groupKey === groupKey,
+    );
+    if (!g) {
+      throw Object.assign(new Error("Group not found"), { status: 404 });
+    }
+    const before = g.recentMembers.length;
+    g.recentMembers = g.recentMembers.filter(
+      (mem) => mem.contactId !== contactId,
+    );
+    const removed = g.recentMembers.length < before;
+    if (removed) {
+      g.memberCount = Math.max(0, g.memberCount - 1);
+    }
+    return { removed } as T;
+  }
+
+  const groupMembersMatch = clean.match(
+    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)\/members$/,
+  );
+  if (groupMembersMatch) {
+    const groupType = decodeURIComponent(groupMembersMatch[1]!);
+    const groupKey = decodeURIComponent(groupMembersMatch[2]!);
+    const g = state.groups.find(
+      (x) => x.groupType === groupType && x.groupKey === groupKey,
+    );
+    if (!g) {
+      throw Object.assign(new Error("Group not found"), { status: 404 });
+    }
+    if (m === "POST") {
+      const payload = (body ?? {}) as { contactId?: string; role?: string };
+      const contact = state.contacts.find((c) => c.id === payload.contactId);
+      if (!contact) {
+        throw Object.assign(new Error("Contact not found"), { status: 404 });
+      }
+      const existing = g.recentMembers.find(
+        (mem) => mem.contactId === contact.id,
+      );
+      if (existing) {
+        return {
+          membership: {
+            id: `gm_${g.id}_${contact.id}`,
+            groupId: g.id,
+            contactId: contact.id,
+            role: existing.role,
+            joinedAt: existing.joinedAt,
+          },
+          created: false,
+        } as T;
+      }
+      const now = new Date().toISOString();
+      const role = payload.role?.trim() || null;
+      g.recentMembers.unshift({
+        contactId: contact.id,
+        email: contact.email,
+        externalId: contact.externalId,
+        role,
+        joinedAt: now,
+      });
+      g.memberCount += 1;
+      return {
+        membership: {
+          id: `gm_${g.id}_${contact.id}`,
+          groupId: g.id,
+          contactId: contact.id,
+          role,
+          joinedAt: now,
+        },
+        created: true,
+      } as T;
+    }
+    return {
+      members: g.recentMembers,
+      total: g.recentMembers.length,
+      limit: Number(query?.limit ?? 50),
+      offset: Number(query?.offset ?? 0),
+    } as T;
+  }
+
   const groupDetailMatch = clean.match(
-    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)/,
+    /^\/v1\/admin\/groups\/([^/]+)\/([^/]+)$/,
   );
   if (groupDetailMatch) {
-    const key = decodeURIComponent(groupDetailMatch[2]!);
-    const g = state.groups.find((x) => x.groupKey === key) ?? state.groups[0]!;
-    if (clean.endsWith("/members")) {
-      return {
-        members: g.recentMembers,
-        total: g.recentMembers.length,
-        limit: 50,
-        offset: 0,
-      } as T;
+    const groupType = decodeURIComponent(groupDetailMatch[1]!);
+    const groupKey = decodeURIComponent(groupDetailMatch[2]!);
+    const idx = state.groups.findIndex(
+      (x) => x.groupType === groupType && x.groupKey === groupKey,
+    );
+    const g = idx !== -1 ? state.groups[idx] : undefined;
+    if (!g) {
+      throw Object.assign(new Error("Group not found"), { status: 404 });
+    }
+    if (m === "PATCH") {
+      const payload = (body ?? {}) as {
+        displayName?: string | null;
+        properties?: Record<string, unknown>;
+        replaceProperties?: boolean;
+      };
+      if (payload.displayName !== undefined) {
+        g.displayName =
+          payload.displayName === null
+            ? null
+            : payload.displayName.trim() || null;
+      }
+      if (payload.properties !== undefined) {
+        if (payload.replaceProperties) {
+          const next: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(payload.properties)) {
+            if (v !== null && v !== undefined) next[k] = v;
+          }
+          g.properties = next;
+        } else {
+          const next: Record<string, unknown> = { ...g.properties };
+          for (const [k, v] of Object.entries(payload.properties)) {
+            if (v === null || v === undefined) delete next[k];
+            else next[k] = v;
+          }
+          g.properties = next;
+        }
+      }
+      g.lastSeenAt = new Date().toISOString();
+      return { group: g } as T;
+    }
+    if (m === "DELETE") {
+      state.groups.splice(idx, 1);
+      return { deleted: true } as T;
     }
     return {
       group: g,
@@ -2822,13 +3321,300 @@ export async function handleDemoRequest<T>(
     return { lists } as T;
   }
   if (clean === "/v1/admin/suppressions") {
+    const type = typeof query?.type === "string" ? query.type : undefined;
+    const filtered = state.suppressions.filter((s) => {
+      if (type === "bounced") return s.bounceCount > 0;
+      if (type === "unsubscribed") return s.unsubscribedAll;
+      if (type === "complained") return s.suppressed && s.bounceCount === 0;
+      return true;
+    });
     return {
-      suppressions: state.suppressions,
-      total: state.suppressions.length,
+      suppressions: filtered,
+      total: filtered.length,
       limit: 200,
       offset: 0,
     } as T;
   }
+  if (clean === "/v1/admin/suppressions/import" && m === "POST") {
+    const b = (body ?? {}) as {
+      format?: "csv" | "json";
+      data?: string;
+      fileName?: string;
+    };
+    const rawData = typeof b.data === "string" ? b.data : "";
+    const parsedRows: Array<{
+      email: string;
+      reason?: string;
+      externalId?: string;
+    }> = [];
+    if (b.format === "json") {
+      try {
+        const arr = JSON.parse(rawData) as Array<{
+          email?: string;
+          reason?: string;
+          externalId?: string;
+        }>;
+        if (Array.isArray(arr)) {
+          for (const row of arr) {
+            if (row?.email?.trim()) {
+              parsedRows.push({
+                email: row.email.trim().toLowerCase(),
+                reason: row.reason?.trim().toLowerCase(),
+                externalId: row.externalId?.trim(),
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed JSON in demo mock
+      }
+    } else {
+      const lines = rawData
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length > 0) {
+        const firstCols = (lines[0] ?? "")
+          .split(",")
+          .map((c) => c.trim().toLowerCase());
+        const hasHeader = firstCols.includes("email");
+        const emailIdx = hasHeader ? firstCols.indexOf("email") : 0;
+        const reasonIdx = hasHeader ? firstCols.indexOf("reason") : 1;
+        const extIdx = hasHeader ? firstCols.indexOf("externalid") : 2;
+        const dataLines = hasHeader ? lines.slice(1) : lines;
+        for (const line of dataLines) {
+          const cols = line.split(",").map((c) => c.trim());
+          const email = cols[emailIdx]?.toLowerCase();
+          if (email?.includes("@")) {
+            parsedRows.push({
+              email,
+              reason:
+                reasonIdx >= 0 ? cols[reasonIdx]?.toLowerCase() : undefined,
+              externalId: extIdx >= 0 ? cols[extIdx] || undefined : undefined,
+            });
+          }
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const row of parsedRows) {
+      const reason =
+        row.reason === "bounced" ||
+        row.reason === "complained" ||
+        row.reason === "unsubscribed"
+          ? row.reason
+          : "unsubscribed";
+      const existing = state.suppressions.find((s) => s.email === row.email);
+      if (existing) {
+        if (reason === "unsubscribed") existing.unsubscribedAll = true;
+        if (reason === "bounced") {
+          existing.suppressed = true;
+          existing.suppressedAt = nowIso;
+          existing.bounceCount = Math.max(existing.bounceCount, 1);
+          existing.lastBounceAt = nowIso;
+        }
+        if (reason === "complained") {
+          existing.suppressed = true;
+          existing.suppressedAt = nowIso;
+        }
+      } else {
+        state.suppressions.unshift({
+          id: `sup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          userId: row.externalId || row.email,
+          email: row.email,
+          unsubscribedAll: reason === "unsubscribed",
+          suppressed: reason === "bounced" || reason === "complained",
+          bounceCount: reason === "bounced" ? 1 : 0,
+          categories: {},
+          suppressedAt:
+            reason === "bounced" || reason === "complained" ? nowIso : null,
+          lastBounceAt: reason === "bounced" ? nowIso : null,
+        });
+      }
+    }
+
+    return {
+      jobId: `imp_demo_${Date.now()}`,
+      status: "completed",
+    } as T;
+  }
+
+  // Outbound webhooks
+  if (clean === "/v1/admin/webhooks") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as {
+        url?: string;
+        description?: string;
+        eventTypes?: string[];
+        disabled?: boolean;
+        kind?: string;
+        config?: Record<string, unknown> | null;
+      };
+      const kind = b.kind ?? "webhook";
+      const nowIso = new Date().toISOString();
+      const rand = Math.random().toString(36).slice(2, 10);
+      const secret =
+        kind === "webhook"
+          ? `whsec_demo_${rand}_${Date.now().toString(36)}`
+          : undefined;
+      const created: WebhookEndpoint = {
+        id: `wh_${Date.now()}_${rand.slice(0, 4)}`,
+        url: b.url ?? "https://example.com/webhook",
+        description: b.description ?? null,
+        eventTypes: b.eventTypes ?? ["email.delivered"],
+        secretPrefix: secret ? secret.slice(0, 12) : null,
+        kind,
+        config: b.config ?? null,
+        status: b.disabled ? "disabled" : "enabled",
+        organizationId: null,
+        lastDeliveryAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      state.webhooks.unshift(created);
+      return (secret ? { ...created, secret } : created) as T;
+    }
+    return {
+      endpoints: state.webhooks,
+      total: state.webhooks.length,
+      limit: 100,
+      offset: 0,
+    } as T;
+  }
+  const whRotateMatch = clean.match(
+    /^\/v1\/admin\/webhooks\/([^/]+)\/rotate-secret$/,
+  );
+  if (whRotateMatch && m === "POST") {
+    const id = decodeURIComponent(whRotateMatch[1] ?? "");
+    const ep = state.webhooks.find((w) => w.id === id);
+    const secret = `whsec_rot_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+    const secretPrefix = secret.slice(0, 12);
+    if (ep) {
+      ep.secretPrefix = secretPrefix;
+      ep.updatedAt = new Date().toISOString();
+    }
+    return { id, secret, secretPrefix } as T;
+  }
+  const whTestMatch = clean.match(/^\/v1\/admin\/webhooks\/([^/]+)\/test$/);
+  if (whTestMatch && m === "POST") {
+    const id = decodeURIComponent(whTestMatch[1] ?? "");
+    const ep = state.webhooks.find((w) => w.id === id);
+    if (ep) {
+      ep.lastDeliveryAt = new Date().toISOString();
+    }
+    return { enqueued: true, eventType: "webhook.test" } as T;
+  }
+  const whIdMatch = clean.match(/^\/v1\/admin\/webhooks\/([^/]+)$/);
+  if (whIdMatch) {
+    const id = decodeURIComponent(whIdMatch[1] ?? "");
+    const idx = state.webhooks.findIndex((w) => w.id === id);
+    const ep = idx >= 0 ? state.webhooks[idx] : undefined;
+    if (m === "GET" && ep) {
+      return ep as T;
+    }
+    if (m === "PATCH" && ep && body && typeof body === "object") {
+      const b = body as {
+        url?: string;
+        description?: string | null;
+        eventTypes?: string[];
+        disabled?: boolean;
+        kind?: string;
+        config?: Record<string, unknown> | null;
+      };
+      if (b.url !== undefined) ep.url = b.url;
+      if (b.description !== undefined) ep.description = b.description;
+      if (b.eventTypes !== undefined) ep.eventTypes = b.eventTypes;
+      if (b.disabled !== undefined) {
+        ep.status = b.disabled ? "disabled" : "enabled";
+      }
+      if (b.kind !== undefined) ep.kind = b.kind;
+      if (b.config !== undefined) ep.config = b.config;
+      ep.updatedAt = new Date().toISOString();
+      return ep as T;
+    }
+    if (m === "DELETE") {
+      if (idx >= 0) state.webhooks.splice(idx, 1);
+      return { deleted: true } as T;
+    }
+  }
+
+  // Alerts (rules & history)
+  if (clean === "/v1/admin/alerts/rules") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as {
+        name?: string;
+        type?: string;
+        threshold?: Record<string, number>;
+        channel?: string;
+        channelConfig?: Record<string, string>;
+        cooldownMinutes?: number;
+      };
+      const nowIso = new Date().toISOString();
+      const created: AlertRule = {
+        id: `alr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: b.name ?? "Alert rule",
+        type: b.type ?? "bounce_rate_exceeded",
+        threshold: b.threshold ?? { rate: 0.05, windowMinutes: 60 },
+        channel: b.channel ?? "webhook",
+        channelConfig: b.channelConfig ?? {},
+        enabled: true,
+        cooldownMinutes: b.cooldownMinutes ?? 60,
+        lastFiredAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      state.alertRules.unshift(created);
+      return { rule: created } as T;
+    }
+    return {
+      rules: state.alertRules,
+      total: state.alertRules.length,
+      limit: 100,
+      offset: 0,
+    } as T;
+  }
+  const alertRuleMatch = clean.match(/^\/v1\/admin\/alerts\/rules\/([^/]+)$/);
+  if (alertRuleMatch) {
+    const id = decodeURIComponent(alertRuleMatch[1] ?? "");
+    const idx = state.alertRules.findIndex((r) => r.id === id);
+    const rule = idx >= 0 ? state.alertRules[idx] : undefined;
+    if (m === "PATCH" && rule && body && typeof body === "object") {
+      const b = body as {
+        name?: string;
+        threshold?: Record<string, number>;
+        channelConfig?: Record<string, string>;
+        enabled?: boolean;
+        cooldownMinutes?: number;
+      };
+      if (b.name !== undefined) rule.name = b.name;
+      if (b.threshold !== undefined) rule.threshold = b.threshold;
+      if (b.channelConfig !== undefined) rule.channelConfig = b.channelConfig;
+      if (b.enabled !== undefined) rule.enabled = b.enabled;
+      if (b.cooldownMinutes !== undefined) {
+        rule.cooldownMinutes = b.cooldownMinutes;
+      }
+      rule.updatedAt = new Date().toISOString();
+      return { rule } as T;
+    }
+    if (m === "DELETE") {
+      if (idx >= 0) state.alertRules.splice(idx, 1);
+      return { deleted: true } as T;
+    }
+  }
+  if (clean === "/v1/admin/alerts/history") {
+    const ruleId = typeof query?.ruleId === "string" ? query.ruleId : undefined;
+    const filtered = ruleId
+      ? state.alertHistory.filter((h) => h.alertRuleId === ruleId)
+      : state.alertHistory;
+    return {
+      history: filtered,
+      total: filtered.length,
+      limit: 100,
+      offset: 0,
+    } as T;
+  }
+
   if (clean === "/v1/admin/api-keys") {
     if (m === "POST" && body && typeof body === "object") {
       const b = body as { name?: string; scopes?: string[] };
@@ -2851,6 +3637,55 @@ export async function handleDemoRequest<T>(
       total: state.apiKeys.length,
       limit: 100,
       offset: 0,
+    } as T;
+  }
+  const keyRotateMatch = clean.match(
+    /^\/v1\/admin\/api-keys\/([^/]+)\/rotate$/,
+  );
+  if (keyRotateMatch && m === "POST") {
+    const id = decodeURIComponent(keyRotateMatch[1] ?? "");
+    const old = state.apiKeys.find((x) => x.id === id && x.revokedAt === null);
+    const b = (body ?? {}) as {
+      gracePeriodSeconds?: number;
+      expiresAt?: string;
+    };
+    const graceSeconds = b.gracePeriodSeconds ?? 24 * 60 * 60;
+    const now = new Date();
+    const graceEnd = new Date(now.getTime() + graceSeconds * 1000);
+    const oldExistingExpiry = old?.expiresAt ? new Date(old.expiresAt) : null;
+    const oldExpiresAt = (
+      oldExistingExpiry && oldExistingExpiry < graceEnd
+        ? oldExistingExpiry
+        : graceEnd
+    ).toISOString();
+    if (old) {
+      old.expiresAt = oldExpiresAt;
+    }
+    const publishable = old?.keyPrefix.startsWith("pk_") ?? false;
+    const rand = Math.random().toString(36).slice(2, 6);
+    const prefix = publishable ? `pk_demo_${rand}` : `hsk_demo_${rand}`;
+    const rawKey = `${prefix}_rotated_${Date.now().toString(36)}`;
+    const created: ApiKey = {
+      id: `key_${Date.now()}_${rand}`,
+      name: old?.name ?? "Rotated key",
+      keyPrefix: prefix,
+      scopes: old ? [...old.scopes] : ["read"],
+      streamId: old?.streamId ?? null,
+      createdBy: "demo@forgeline.dev",
+      lastUsedAt: null,
+      revokedAt: null,
+      expiresAt: b.expiresAt ?? null,
+      createdAt: now.toISOString(),
+    };
+    state.apiKeys.unshift(created);
+    return {
+      ...created,
+      key: rawKey,
+      allowedOrigins: null,
+      rotatedFrom: {
+        id: old?.id ?? id,
+        expiresAt: oldExpiresAt,
+      },
     } as T;
   }
   const keyRevokeMatch = clean.match(/^\/v1\/admin\/api-keys\/([^/]+)$/);
