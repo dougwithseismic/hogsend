@@ -231,7 +231,7 @@ function DailyTrendChart({ daily }: { daily: DeliverabilityDailyPoint[] }) {
           }}
         />
         <div
-          className="flex h-36 items-end gap-1"
+          className="flex h-36 items-end gap-0 sm:gap-1"
           role="img"
           aria-label="Daily bounce and complaint rate trend"
         >
@@ -255,20 +255,20 @@ function DailyTrendChart({ daily }: { daily: DeliverabilityDailyPoint[] }) {
                 onBlur={() => setHoveredIdx(null)}
                 aria-label={`${point.date}: ${point.sent} sent, ${formatRate(point.bounceRate)} bounce, ${formatRate(point.complaintRate)} complaint`}
                 className={cn(
-                  "flex h-full min-w-0 flex-1 items-end justify-center gap-0.5 rounded-t px-0.5 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40",
+                  "flex h-full min-w-0 flex-1 items-end justify-center gap-px rounded-t px-0 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40 sm:gap-0.5 sm:px-0.5",
                   active ? "bg-white/[0.06]" : "hover:bg-white/[0.04]",
                 )}
                 title={`${point.date}: ${point.sent} sent, ${formatRate(point.bounceRate)} bounce, ${formatRate(point.complaintRate)} complaint`}
               >
                 <span
-                  className="w-1/2 max-w-[10px] rounded-t-sm bg-amber-400/80 transition-all"
+                  className="w-1/2 min-w-[2px] max-w-[10px] rounded-t-sm bg-amber-400/80 transition-all"
                   style={{
                     height: `${point.bounced > 0 ? Math.max(4, bounceHeightPct) : 1.5}%`,
                     opacity: point.bounced > 0 ? 1 : 0.2,
                   }}
                 />
                 <span
-                  className="w-1/2 max-w-[10px] rounded-t-sm bg-red-400/90 transition-all"
+                  className="w-1/2 min-w-[2px] max-w-[10px] rounded-t-sm bg-red-400/90 transition-all"
                   style={{
                     height: `${point.complained > 0 ? Math.max(4, complaintHeightPct) : 1.5}%`,
                     opacity: point.complained > 0 ? 1 : 0.2,
