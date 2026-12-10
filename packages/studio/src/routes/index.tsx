@@ -20,6 +20,7 @@ import { GroupsView } from "@/views/groups-view";
 import { ImpactView } from "@/views/impact-view";
 import { IntegrationsView } from "@/views/integrations-view";
 import { JourneyDetailView } from "@/views/journey-detail-view";
+import { BlueprintEditorView } from "@/views/journeys/blueprint-editor-view";
 import { JourneysView } from "@/views/journeys-view";
 import { LinksView } from "@/views/links-view";
 import { OverviewView } from "@/views/overview-view";
@@ -126,6 +127,16 @@ const journeyDetailRoute = createRoute({
   },
 });
 
+// `/journeys/blueprints/new` MUST be registered BEFORE
+// `/journeys/blueprints/$blueprintId` so the literal path wins over the param.
+const blueprintNewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/journeys/blueprints/new",
+  component: function BlueprintNewRoute() {
+    return <BlueprintEditorView mode="create" />;
+  },
+});
+
 const blueprintDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/journeys/blueprints/$blueprintId",
@@ -133,6 +144,15 @@ const blueprintDetailRoute = createRoute({
   component: function BlueprintDetailRoute() {
     const { blueprintId } = blueprintDetailRoute.useParams();
     return <BlueprintDetailView blueprintId={blueprintId} />;
+  },
+});
+
+const blueprintEditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/journeys/blueprints/$blueprintId/edit",
+  component: function BlueprintEditRoute() {
+    const { blueprintId } = blueprintEditRoute.useParams();
+    return <BlueprintEditorView mode="edit" blueprintId={blueprintId} />;
   },
 });
 
@@ -268,7 +288,9 @@ const routeTree = rootRoute.addChildren([
   campaignDetailRoute,
   journeysRoute,
   journeyDetailRoute,
+  blueprintNewRoute,
   blueprintDetailRoute,
+  blueprintEditRoute,
   flagsRoute,
   flagNewRoute,
   flagEditRoute,

@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Code2, Pencil } from "lucide-react";
 import { useState } from "react";
 import { ErrorState, PageHeader, TableSkeleton } from "@/components/states";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import {
@@ -24,6 +24,7 @@ import {
   disableBlueprint,
   enableBlueprint,
   getBlueprint,
+  promoteBlueprint,
   qk,
 } from "@/lib/admin-api";
 import { ApiError } from "@/lib/api";
@@ -101,6 +102,7 @@ export function BlueprintDetailView({ blueprintId }: { blueprintId: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [confirmToggle, setConfirmToggle] = useState(false);
+  const [confirmPromote, setConfirmPromote] = useState(false);
 
   const query = useQuery({
     queryKey: qk.blueprint(blueprintId),
@@ -133,6 +135,30 @@ export function BlueprintDetailView({ blueprintId }: { blueprintId: string }) {
     },
   });
 
+  const promote = useMutation({
+    mutationFn: (journeyId: string) => promoteBlueprint(blueprintId, journeyId),
+    onSuccess: (res) => {
+      toast({
+        title: "Blueprint promoted to code",
+        description: `Marked as promoted to "${res.blueprint.promotedToJourneyId ?? blueprintId}" and disabled.`,
+      });
+      setConfirmPromote(false);
+      void queryClient.invalidateQueries({
+        queryKey: qk.blueprint(blueprintId),
+      });
+      void queryClient.invalidateQueries({ queryKey: qk.blueprints });
+    },
+    onError: (error) => {
+      toast({
+        variant: "error",
+        title: "Promotion failed",
+        description:
+          error instanceof ApiError ? error.message : "Unexpected error.",
+      });
+      setConfirmPromote(false);
+    },
+  });
+
   const blueprint = query.data?.blueprint;
   const isPromoted = !!blueprint?.promotedToJourneyId;
   const isEnabled = blueprint?.status === "enabled";
@@ -158,13 +184,34 @@ export function BlueprintDetailView({ blueprintId }: { blueprintId: string }) {
             description={blueprint.id}
             action={
               isPromoted ? undefined : (
-                <Button
-                  variant={isEnabled ? "outline" : "default"}
-                  size="sm"
-                  onClick={() => setConfirmToggle(true)}
-                >
-                  {isEnabled ? "Disable" : "Enable"}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    to="/journeys/blueprints/$blueprintId/edit"
+                    params={{ blueprintId }}
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "sm",
+                    })}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </Link>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmPromote(true)}
+                  >
+                    <Code2 className="h-3.5 w-3.5" />
+                    Promote to code
+                  </Button>
+                  <Button
+                    variant={isEnabled ? "outline" : "default"}
+                    size="sm"
+                    onClick={() => setConfirmToggle(true)}
+                  >
+                    {isEnabled ? "Disable" : "Enable"}
+                  </Button>
+                </div>
               )
             }
           />
@@ -215,6 +262,16 @@ export function BlueprintDetailView({ blueprintId }: { blueprintId: string }) {
             confirmLabel={isEnabled ? "Disable" : "Enable"}
             destructive={isEnabled}
             loading={toggle.isPending}
+          />
+
+          <ConfirmDialog
+            open={confirmPromote}
+            onClose={() => setConfirmPromote(false)}
+            onConfirm={() => promote.mutate(blueprint.id)}
+            title="Promote this blueprint to code?"
+            description={`Marks "${blueprint.id}" as promoted to a code journey and disables the blueprint so the TypeScript definition becomes the single source of truth. This cannot be undone.`}
+            confirmLabel="Promote to code"
+            loading={promote.isPending}
           />
         </>
       )}

@@ -7,11 +7,7 @@ import type {
   TemplateName,
   TemplateRegistry,
 } from "@hogsend/email";
-import {
-  generateUnsubscribeUrl,
-  getTemplate,
-  renderToHtml,
-} from "@hogsend/email";
+import { generateUnsubscribeUrl } from "@hogsend/email";
 import { eq } from "drizzle-orm";
 import {
   deriveJourneyKey,
@@ -40,6 +36,7 @@ import { checkJourneySuppress } from "./journey-suppress.js";
 import { createLogger, type Logger } from "./logger.js";
 import { emitOutbound } from "./outbound.js";
 import { readRecipientPreferences } from "./preferences.js";
+import { resolveEmailTemplate } from "./studio-templates.js";
 import {
   buildRedirect,
   isUnaddressable,
@@ -305,11 +302,14 @@ async function sendTrackedEmailInner<K extends TemplateName>(
   // which case the per-category suppression must still consult the template's
   // own category — otherwise an unsubscribed recipient leaks the mail while the
   // row is stamped with that very category — risk 6 / §2.6).
-  const {
-    element,
-    subject: defaultSubject,
-    category: templateCategory,
-  } = getTemplate({ key: options.templateKey, props: options.props, registry });
+  const resolvedTemplate = await resolveEmailTemplate({
+    db,
+    key: options.templateKey,
+    props: options.props,
+    registry,
+  });
+  const defaultSubject = resolvedTemplate.subject;
+  const templateCategory = resolvedTemplate.category;
 
   const effectiveCategory = options.category ?? templateCategory;
   const subject = options.subject ?? defaultSubject;
@@ -499,17 +499,18 @@ async function sendTrackedEmailInner<K extends TemplateName>(
   const propsRecord = options.props as unknown as
     | Record<string, unknown>
     | undefined;
-  const sendElement =
+  const sendTemplate =
     unsubscribeUrl && propsRecord?.unsubscribeUrl == null
-      ? getTemplate({
+      ? await resolveEmailTemplate({
+          db,
           key: options.templateKey,
           props: {
             ...(propsRecord ?? {}),
             unsubscribeUrl,
-          } as unknown as typeof options.props,
+          },
           registry,
-        }).element
-      : element;
+        })
+      : resolvedTemplate;
 
   // Test-mode redirect — resolved AFTER the original-recipient preference checks
   // above (suppression/frequency/unsubscribe), so preferences belong to the real
@@ -648,7 +649,7 @@ async function sendTrackedEmailInner<K extends TemplateName>(
     // tracking is on (baseUrl + prepareTrackedHtml) we render then rewrite
     // links/inject the open pixel; otherwise we render plain HTML. React Email
     // stays first-class for authoring/Studio; it never crosses the wire.
-    const rawHtml = await renderToHtml(sendElement);
+    const rawHtml = await sendTemplate.renderHtml();
     const html =
       options.baseUrl && prepareTrackedHtml
         ? await prepareTrackedHtml({

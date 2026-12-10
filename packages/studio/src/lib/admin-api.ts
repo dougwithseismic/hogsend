@@ -249,15 +249,83 @@ export function resendEmail(id: string) {
 
 // --- Templates -----------------------------------------------------------
 
+export type TemplateSource = "code" | "studio" | "override";
+
 export type TemplateCatalogEntry = {
   key: string;
+  name?: string;
   defaultSubject: string;
+  preheader?: string | null;
   category: string | null;
   hasPreview: boolean;
+  source?: TemplateSource;
+  updatedAt?: string | null;
+};
+
+export type TemplateDetail = {
+  id: string | null;
+  key: string;
+  name: string;
+  subject: string;
+  preheader: string | null;
+  category: string | null;
+  bodyHtml: string;
+  bodyText: string | null;
+  exampleProps: Record<string, unknown>;
+  source: TemplateSource;
+  hasCodeDefault: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+export type CreateTemplateBody = {
+  key: string;
+  name: string;
+  subject: string;
+  preheader?: string | null;
+  category?: string | null;
+  bodyHtml: string;
+  bodyText?: string | null;
+  exampleProps?: Record<string, unknown>;
+};
+
+export type UpdateTemplateBody = {
+  name?: string;
+  subject?: string;
+  preheader?: string | null;
+  category?: string | null;
+  bodyHtml?: string;
+  bodyText?: string | null;
+  exampleProps?: Record<string, unknown>;
 };
 
 export function listTemplates() {
   return api.get<{ templates: TemplateCatalogEntry[] }>("/v1/admin/templates");
+}
+
+export function getTemplateDetail(key: string) {
+  return api.get<{ template: TemplateDetail }>(
+    `/v1/admin/templates/${encodeURIComponent(key)}`,
+  );
+}
+
+export function createStudioTemplate(body: CreateTemplateBody) {
+  return api.post<{ template: TemplateDetail }>("/v1/admin/templates", {
+    json: body,
+  });
+}
+
+export function updateStudioTemplate(key: string, body: UpdateTemplateBody) {
+  return api.patch<{ template: TemplateDetail }>(
+    `/v1/admin/templates/${encodeURIComponent(key)}`,
+    { json: body },
+  );
+}
+
+export function deleteStudioTemplate(key: string) {
+  return api.delete<{ deleted: boolean; revertedToCode: boolean; key: string }>(
+    `/v1/admin/templates/${encodeURIComponent(key)}`,
+  );
 }
 
 export type TemplatePreview = {
@@ -267,6 +335,7 @@ export type TemplatePreview = {
   preview: string | null;
   html: string;
   text: string;
+  source?: TemplateSource;
 };
 
 export function getTemplatePreview(key: string) {
@@ -778,10 +847,82 @@ export function getBlueprintGraph(id: string) {
   );
 }
 
-// What /enable and /disable actually return (`serializeBlueprint(row)`,
-// engine's routes/admin/blueprints.ts) — no `counts`/`recentStates` (unlike
-// `BlueprintDetail`, only GET /:id adds those), but it DOES include `graph`.
-type SerializedBlueprint = BlueprintBase & { graph: JourneyGraph };
+// What /enable, /disable, create, update, and promote return
+// (`serializeBlueprint(row)`, engine's routes/admin/blueprints.ts) — no
+// `counts`/`recentStates`, but it DOES include `graph`.
+export type SerializedBlueprint = BlueprintBase & { graph: JourneyGraph };
+
+export type BlueprintValidationIssue = {
+  nodeId?: string;
+  edgeId?: string;
+  path: (string | number)[];
+  code: string;
+  message: string;
+};
+
+export type BlueprintValidationReport = {
+  valid: boolean;
+  issues: BlueprintValidationIssue[];
+};
+
+export type BlueprintDurationInput = {
+  hours?: number;
+  minutes?: number;
+  seconds?: number;
+};
+
+export type CreateBlueprintBody = {
+  name: string;
+  description?: string;
+  status?: "draft" | "enabled";
+  triggerEvent: string;
+  triggerWhere?: JourneyCondition[];
+  entryLimit: "once" | "once_per_period" | "unlimited";
+  entryPeriod?: BlueprintDurationInput;
+  exitOn?: Array<{ event: string; where?: JourneyCondition[] }>;
+  suppress: BlueprintDurationInput;
+  graph: JourneyGraph;
+  source: BlueprintSource;
+  createdBy?: string;
+};
+
+export type UpdateBlueprintBody = {
+  name?: string;
+  description?: string | null;
+  triggerEvent?: string;
+  triggerWhere?: JourneyCondition[] | null;
+  entryLimit?: "once" | "once_per_period" | "unlimited";
+  entryPeriod?: BlueprintDurationInput | null;
+  exitOn?: Array<{ event: string; where?: JourneyCondition[] }> | null;
+  suppress?: BlueprintDurationInput;
+  graph?: JourneyGraph;
+};
+
+export function createBlueprint(body: CreateBlueprintBody) {
+  return api.post<{ blueprint: SerializedBlueprint }>("/v1/admin/blueprints", {
+    json: body,
+  });
+}
+
+export function updateBlueprint(id: string, body: UpdateBlueprintBody) {
+  return api.patch<{ blueprint: SerializedBlueprint }>(
+    `/v1/admin/blueprints/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function validateBlueprint(graph: JourneyGraph) {
+  return api.post<BlueprintValidationReport>("/v1/admin/blueprints/validate", {
+    json: { graph },
+  });
+}
+
+export function promoteBlueprint(id: string, journeyId: string) {
+  return api.post<{ blueprint: SerializedBlueprint }>(
+    `/v1/admin/blueprints/${encodeURIComponent(id)}/promote`,
+    { json: { journeyId } },
+  );
+}
 
 export function enableBlueprint(id: string) {
   return api.post<{ blueprint: SerializedBlueprint }>(
@@ -920,6 +1061,92 @@ export function setBucketEnabled(id: string, enabled: boolean) {
   return api.patch<{
     bucket: { id: string; name: string; enabled: boolean; updatedAt: string };
   }>(`/v1/admin/buckets/${encodeURIComponent(id)}`, { json: { enabled } });
+}
+
+// --- Studio Dynamic Segments ---------------------------------------------
+
+export type StudioSegment = {
+  id: string;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  targeting: FlagTargeting | FlagTargetingCondition[];
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CreateSegmentBody = {
+  id: string;
+  name: string;
+  description?: string | null;
+  enabled?: boolean;
+  targeting: FlagTargeting | FlagTargetingCondition[];
+};
+
+export type UpdateSegmentBody = {
+  name?: string;
+  description?: string | null;
+  enabled?: boolean;
+  targeting?: FlagTargeting | FlagTargetingCondition[];
+};
+
+export type SegmentMember = {
+  contactId: string;
+  externalId: string | null;
+  anonymousId: string | null;
+  email: string | null;
+  properties: Record<string, unknown>;
+  updatedAt: string;
+};
+
+export type SegmentMembersResponse = {
+  segmentId: string;
+  members: SegmentMember[];
+  total: number;
+  sampled: number;
+  estimatedTotal: number;
+  limit: number;
+  offset: number;
+};
+
+export function listSegments() {
+  return api.get<{ segments: StudioSegment[] }>("/v1/admin/segments");
+}
+
+export function getSegment(id: string) {
+  return api.get<{ segment: StudioSegment }>(
+    `/v1/admin/segments/${encodeURIComponent(id)}`,
+  );
+}
+
+export function createSegment(body: CreateSegmentBody) {
+  return api.post<{ segment: StudioSegment }>("/v1/admin/segments", {
+    json: body,
+  });
+}
+
+export function updateSegment(id: string, body: UpdateSegmentBody) {
+  return api.patch<{ segment: StudioSegment }>(
+    `/v1/admin/segments/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function deleteSegment(id: string) {
+  return api.delete<{ deleted: boolean; id: string }>(
+    `/v1/admin/segments/${encodeURIComponent(id)}`,
+  );
+}
+
+export function listSegmentMembers(
+  id: string,
+  query?: { limit?: number; offset?: number },
+) {
+  return api.get<SegmentMembersResponse>(
+    `/v1/admin/segments/${encodeURIComponent(id)}/members`,
+    { query },
+  );
 }
 
 // --- Groups --------------------------------------------------------------
@@ -2663,6 +2890,30 @@ export function getCampaignStats(id: string) {
  * at the next chunk boundary; already-dispatched sends are not recalled.
  * Terminal campaigns reject with a 409.
  */
+export type CreateCampaignBody = {
+  name?: string;
+  list?: string;
+  bucket?: string;
+  template: string;
+  props?: Record<string, unknown>;
+  from?: string;
+  subject?: string;
+  sendAt?: string;
+  idempotencyKey?: string;
+};
+
+export type CreateCampaignResponse = {
+  campaignId: string;
+  status: string;
+  scheduledAt?: string | null;
+};
+
+export function createCampaign(body: CreateCampaignBody) {
+  return api.post<CreateCampaignResponse>("/v1/admin/campaigns", {
+    json: body,
+  });
+}
+
 export function cancelCampaign(id: string) {
   return api.post<Campaign>(
     `/v1/admin/campaigns/${encodeURIComponent(id)}/cancel`,
@@ -2985,6 +3236,7 @@ export const qk = {
   events: (filters: EventListFilters) => ["events", filters] as const,
   event: (id: string) => ["event", id] as const,
   templates: ["templates"] as const,
+  templateDetail: (key: string) => ["template-detail", key] as const,
   templatePreview: (key: string) => ["template-preview", key] as const,
   templateReport: (key: string) => ["template-report", key] as const,
   journeyMetrics: ["journey-metrics"] as const,
@@ -3007,6 +3259,10 @@ export const qk = {
   bucketMetrics: ["bucket-metrics"] as const,
   bucket: (id: string) => ["bucket", id] as const,
   bucketTrend: (id: string) => ["bucket-trend", id] as const,
+  segments: ["segments"] as const,
+  segment: (id: string) => ["segment", id] as const,
+  segmentMembers: (id: string, limit = 50, offset = 0) =>
+    ["segment-members", id, limit, offset] as const,
   groups: (filters: GroupListFilters) => ["groups", filters] as const,
   groupTypes: ["group-types"] as const,
   referralReport: (filters: ReferralReportFilters) =>

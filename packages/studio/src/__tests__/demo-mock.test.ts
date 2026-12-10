@@ -6,8 +6,11 @@ import type {
   AlertHistoryEntry,
   AlertRule,
   ApiKey,
+  BlueprintValidationReport,
   BucketListItem,
+  Campaign,
   Contact,
+  CreateCampaignResponse,
   CreatedWebhookEndpoint,
   EmailDetail,
   EventListItem,
@@ -22,9 +25,14 @@ import type {
   PortfolioOverview,
   RotatedApiKey,
   RotatedWebhookSecret,
+  SegmentMembersResponse,
+  SerializedBlueprint,
   StreamItem,
+  StudioSegment,
   Suppression,
   SuppressionImportResponse,
+  TemplateCatalogEntry,
+  TemplateDetail,
   TemplatePreview,
   WebhookEndpoint,
 } from "../lib/admin-api";
@@ -519,5 +527,292 @@ describe("Forgeline static demo mock adapter", () => {
     );
     const oldEntry = list.keys.find((k) => k.id === created.id);
     expect(oldEntry?.expiresAt).toBe(rotated.rotatedFrom.expiresAt);
+  });
+
+  it("supports Studio template CRUD, code template override + revert, and safe preview interpolation", async () => {
+    const created = await handleDemoRequest<{ template: TemplateDetail }>(
+      "POST",
+      "/v1/admin/templates",
+      undefined,
+      {
+        key: "studio-release-notes",
+        name: "Studio Release Notes",
+        subject: "Release notes for {{name}}",
+        category: "product",
+        bodyHtml: "<p>Hello {{name}}!</p>",
+        exampleProps: { name: "Ada <Lead>" },
+      },
+    );
+    expect(created.template.source).toBe("studio");
+
+    const preview = await handleDemoRequest<TemplatePreview>(
+      "GET",
+      "/v1/admin/templates/studio-release-notes/preview",
+    );
+    expect(preview.subject).toBe("Release notes for Ada <Lead>");
+    expect(preview.html).toContain("Hello Ada &lt;Lead&gt;!");
+    expect(preview.text).toContain("Hello Ada");
+
+    // Override an existing code template and then revert it
+    const override = await handleDemoRequest<{ template: TemplateDetail }>(
+      "POST",
+      "/v1/admin/templates",
+      undefined,
+      {
+        key: "activation-quickstart",
+        name: "Activation Quickstart Override",
+        subject: "Custom quickstart for {{name}}",
+        category: "onboarding",
+        bodyHtml: "<p>Overridden copy</p>",
+      },
+    );
+    expect(override.template.source).toBe("override");
+
+    const catalogWithOverride = await handleDemoRequest<{
+      templates: TemplateCatalogEntry[];
+    }>("GET", "/v1/admin/templates");
+    expect(
+      catalogWithOverride.templates.find(
+        (t) => t.key === "activation-quickstart",
+      )?.source,
+    ).toBe("override");
+
+    const reverted = await handleDemoRequest<{
+      deleted: boolean;
+      revertedToCode: boolean;
+    }>("DELETE", "/v1/admin/templates/activation-quickstart");
+    expect(reverted.deleted).toBe(true);
+    expect(reverted.revertedToCode).toBe(true);
+
+    // Clean up studio-only template
+    const deleted = await handleDemoRequest<{
+      deleted: boolean;
+      revertedToCode: boolean;
+    }>("DELETE", "/v1/admin/templates/studio-release-notes");
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.revertedToCode).toBe(false);
+  });
+
+  it("supports Studio dynamic segments CRUD and live member preview", async () => {
+    const initial = await handleDemoRequest<{ segments: StudioSegment[] }>(
+      "GET",
+      "/v1/admin/segments",
+    );
+    expect(initial.segments.length).toBeGreaterThanOrEqual(2);
+
+    const created = await handleDemoRequest<{ segment: StudioSegment }>(
+      "POST",
+      "/v1/admin/segments",
+      undefined,
+      {
+        id: "demo-pro-segment",
+        name: "Demo Pro Segment",
+        description: "Contacts on the pro plan",
+        enabled: true,
+        targeting: {
+          type: "composite",
+          operator: "and",
+          conditions: [
+            {
+              type: "property",
+              property: "plan",
+              operator: "eq",
+              value: "pro",
+            },
+          ],
+        },
+      },
+    );
+    expect(created.segment.id).toBe("demo-pro-segment");
+
+    const members = await handleDemoRequest<SegmentMembersResponse>(
+      "GET",
+      "/v1/admin/segments/demo-pro-segment/members",
+    );
+    expect(members.segmentId).toBe("demo-pro-segment");
+    expect(members.total).toBeGreaterThan(0);
+    expect(members.members[0]?.properties.plan).toBe("pro");
+
+    const updated = await handleDemoRequest<{ segment: StudioSegment }>(
+      "PATCH",
+      "/v1/admin/segments/demo-pro-segment",
+      undefined,
+      { enabled: false },
+    );
+    expect(updated.segment.enabled).toBe(false);
+
+    const removed = await handleDemoRequest<{ deleted: boolean; id: string }>(
+      "DELETE",
+      "/v1/admin/segments/demo-pro-segment",
+    );
+    expect(removed.deleted).toBe(true);
+  });
+
+  it("supports creating immediate and scheduled campaigns in memory", async () => {
+    const immediate = await handleDemoRequest<CreateCampaignResponse>(
+      "POST",
+      "/v1/admin/campaigns",
+      undefined,
+      {
+        name: "Demo Launch Broadcast",
+        list: "product-updates",
+        template: "marketing-product-update",
+        subject: "Launch announcement",
+      },
+    );
+    expect(immediate.campaignId).toContain("cmp_");
+    expect(immediate.status).toBe("queued");
+
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    const scheduled = await handleDemoRequest<CreateCampaignResponse>(
+      "POST",
+      "/v1/admin/campaigns",
+      undefined,
+      {
+        name: "Demo Scheduled VIP Blast",
+        bucket: "power-users",
+        template: "marketing-product-update",
+        sendAt: futureIso,
+      },
+    );
+    expect(scheduled.status).toBe("scheduled");
+    expect(scheduled.scheduledAt).toBe(futureIso);
+
+    const detail = await handleDemoRequest<Campaign>(
+      "GET",
+      `/v1/admin/campaigns/${scheduled.campaignId}`,
+    );
+    expect(detail.id).toBe(scheduled.campaignId);
+    expect(detail.audienceKind).toBe("bucket");
+    expect(detail.audienceId).toBe("power-users");
+
+    const canceled = await handleDemoRequest<Campaign>(
+      "POST",
+      `/v1/admin/campaigns/${scheduled.campaignId}/cancel`,
+    );
+    expect(canceled.status).toBe("canceled");
+  });
+
+  it("supports validating, creating, updating, and promoting journey blueprints in memory", async () => {
+    const validGraph = {
+      journeyId: "demo-trial-drip",
+      nodes: [
+        {
+          id: "start",
+          type: "start" as const,
+          title: "Trigger",
+          subtitle: "user.signed_up",
+        },
+        {
+          id: "step_1",
+          type: "send" as const,
+          title: "Send welcome",
+          meta: { template: "activation-quickstart" },
+        },
+        {
+          id: "step_2",
+          type: "sleep" as const,
+          title: "Wait 24h",
+          meta: { duration: { hours: 24 } },
+        },
+        { id: "end", type: "end-completed" as const, title: "Completed" },
+      ],
+      edges: [
+        {
+          id: "e0",
+          source: "start",
+          target: "step_1",
+          kind: "default" as const,
+        },
+        {
+          id: "e1",
+          source: "step_1",
+          target: "step_2",
+          kind: "default" as const,
+        },
+        { id: "e2", source: "step_2", target: "end", kind: "default" as const },
+      ],
+    };
+
+    const validReport = await handleDemoRequest<BlueprintValidationReport>(
+      "POST",
+      "/v1/admin/blueprints/validate",
+      undefined,
+      { graph: validGraph },
+    );
+    expect(validReport.valid).toBe(true);
+    expect(validReport.issues).toEqual([]);
+
+    const invalidReport = await handleDemoRequest<BlueprintValidationReport>(
+      "POST",
+      "/v1/admin/blueprints/validate",
+      undefined,
+      {
+        graph: {
+          ...validGraph,
+          nodes: [
+            validGraph.nodes[0],
+            {
+              id: "step_bad",
+              type: "send",
+              title: "Unknown tpl",
+              meta: { template: "does-not-exist" },
+            },
+          ],
+          edges: [{ id: "e0", source: "start", target: "step_bad" }],
+        },
+      },
+    );
+    expect(invalidReport.valid).toBe(false);
+    expect(invalidReport.issues[0]?.code).toBe("unknown_template");
+
+    const created = await handleDemoRequest<{ blueprint: SerializedBlueprint }>(
+      "POST",
+      "/v1/admin/blueprints",
+      undefined,
+      {
+        name: "Demo Trial Drip",
+        description: "Created from unit test",
+        status: "draft",
+        triggerEvent: "user.signed_up",
+        entryLimit: "once",
+        suppress: { hours: 24 },
+        graph: validGraph,
+        source: "studio",
+      },
+    );
+    expect(created.blueprint.id).toBe("demo-trial-drip");
+    expect(created.blueprint.status).toBe("draft");
+    expect(created.blueprint.version).toBe(1);
+
+    const updated = await handleDemoRequest<{ blueprint: SerializedBlueprint }>(
+      "PATCH",
+      `/v1/admin/blueprints/${created.blueprint.id}`,
+      undefined,
+      {
+        name: "Demo Trial Drip v2",
+        graph: validGraph,
+      },
+    );
+    expect(updated.blueprint.name).toBe("Demo Trial Drip v2");
+    expect(updated.blueprint.version).toBe(2);
+
+    const graphRes = await handleDemoRequest<JourneyGraphResponse>(
+      "GET",
+      `/v1/admin/blueprints/${created.blueprint.id}/graph`,
+    );
+    expect(graphRes.graph.journeyId).toBe("demo-trial-drip");
+    expect(graphRes.graph.nodes).toHaveLength(4);
+
+    const promoted = await handleDemoRequest<{
+      blueprint: SerializedBlueprint;
+    }>(
+      "POST",
+      `/v1/admin/blueprints/${created.blueprint.id}/promote`,
+      undefined,
+      { journeyId: "demo-trial-drip" },
+    );
+    expect(promoted.blueprint.status).toBe("disabled");
+    expect(promoted.blueprint.promotedToJourneyId).toBe("demo-trial-drip");
   });
 });

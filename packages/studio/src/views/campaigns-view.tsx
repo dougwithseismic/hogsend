@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Megaphone } from "lucide-react";
+import { Megaphone, Plus } from "lucide-react";
 import { useState } from "react";
 import {
   EmptyState,
@@ -36,6 +36,7 @@ import {
 import { ApiError } from "@/lib/api";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { CANCELABLE, cancelDescription } from "./campaigns/campaign-cancel";
+import { CampaignComposerDrawer } from "./campaigns/campaign-composer-drawer";
 
 const PAGE_SIZE = 25;
 
@@ -90,6 +91,7 @@ export function CampaignsView() {
   const [statusFilter, setStatusFilter] = useState("");
   const [offset, setOffset] = useState(0);
   const [cancelTarget, setCancelTarget] = useState<Campaign | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
 
   const preset = STATUS_FILTERS.find((f) => f.value === statusFilter);
 
@@ -131,7 +133,13 @@ export function CampaignsView() {
     <div className="space-y-6">
       <PageHeader
         title="Campaigns"
-        description="One-off broadcasts to a list or bucket. Authored in code or via the API — Studio shows their progress and can cancel one still in flight."
+        description="One-off broadcasts to a list or bucket. Compose and schedule right from Studio, or trigger from code and the API."
+        action={
+          <Button size="sm" onClick={() => setComposerOpen(true)}>
+            <Plus className="h-4 w-4" />
+            New campaign
+          </Button>
+        }
       />
 
       <div className="flex flex-wrap gap-1.5">
@@ -161,7 +169,15 @@ export function CampaignsView() {
           description={
             statusFilter
               ? "Try a different status filter."
-              : "Queue a broadcast with client.campaigns.send() or the /v1/campaigns API — it will appear here."
+              : "Create your first broadcast from Studio, or trigger one via client.campaigns.send()."
+          }
+          action={
+            statusFilter ? undefined : (
+              <Button size="sm" onClick={() => setComposerOpen(true)}>
+                <Plus className="h-4 w-4" />
+                New campaign
+              </Button>
+            )
           }
         />
       ) : (
@@ -277,6 +293,11 @@ export function CampaignsView() {
         cancelLabel="Keep campaign"
         destructive
         loading={cancel.isPending}
+      />
+
+      <CampaignComposerDrawer
+        open={composerOpen}
+        onClose={() => setComposerOpen(false)}
       />
     </div>
   );

@@ -12,7 +12,6 @@ import type {
   EmailServiceRenderResult,
   TemplateName,
 } from "@hogsend/email";
-import { getTemplate, renderToHtml, renderToPlainText } from "@hogsend/email";
 import { and, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import { getJourneyRegistrySingleton } from "../journeys/registry-singleton.js";
 import { assertAttachmentsSendable } from "./attachments.js";
@@ -30,6 +29,7 @@ import {
 import { hatchet } from "./hatchet.js";
 import { createLogger } from "./logger.js";
 import { emitOutbound } from "./outbound.js";
+import { resolveEmailTemplate } from "./studio-templates.js";
 import {
   buildRedirect,
   isUnaddressable,
@@ -246,16 +246,17 @@ export function createTrackedMailer(
         assertAttachmentsSendable(provider, options.attachments);
       }
 
-      const { element, subject: defaultSubject } = getTemplate({
+      const resolved = await resolveEmailTemplate({
+        db,
         key: options.template,
         props: options.props,
         registry,
       });
-      const subject = options.subject ?? defaultSubject;
+      const subject = options.subject ?? resolved.subject;
       // HTML-ONLY wire — the engine ALWAYS renders React → HTML itself before
       // the provider. React Email stays first-class for authoring/Studio; it
       // never crosses the provider boundary.
-      const html = await renderToHtml(element);
+      const html = await resolved.renderHtml();
 
       // Test-mode redirect on the no-db path. Hard-fail (no row to write here)
       // by returning a skipped result rather than reaching the real recipient.
@@ -424,18 +425,24 @@ export function createTrackedMailer(
     async render<K extends TemplateName>(
       options: EmailServiceRenderOptions<K>,
     ): Promise<EmailServiceRenderResult> {
-      const { element, subject, category } = getTemplate({
+      const resolved = await resolveEmailTemplate({
+        db,
         key: options.template,
         props: options.props,
         registry,
       });
 
       const [html, text] = await Promise.all([
-        renderToHtml(element),
-        renderToPlainText(element),
+        resolved.renderHtml(),
+        resolved.renderText(),
       ]);
 
-      return { html, text, subject, category };
+      return {
+        html,
+        text,
+        subject: resolved.subject,
+        category: resolved.category,
+      };
     },
 
     async handleWebhook(

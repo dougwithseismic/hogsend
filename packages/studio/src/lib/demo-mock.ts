@@ -6,6 +6,8 @@ import type {
   AttributionRow,
   BlueprintDetail,
   BlueprintListItem,
+  BlueprintValidationIssue,
+  BlueprintValidationReport,
   BucketDetail,
   BucketListItem,
   BucketMetric,
@@ -17,6 +19,9 @@ import type {
   ConversionRow,
   ConversionsStats,
   ConversionTiming,
+  CreateBlueprintBody,
+  CreateCampaignBody,
+  CreateCampaignResponse,
   Deal,
   DealsStats,
   DealsTimeseries,
@@ -26,11 +31,14 @@ import type {
   EngineDomainStatus,
   EventListItem,
   Flag,
+  FlagTargeting,
+  FlagTargetingCondition,
   FxSettingState,
   ImpactOverview,
   Integration,
   JourneyDetail,
   JourneyFunnel,
+  JourneyGraph,
   JourneyGraphResponse,
   JourneyImpact,
   JourneyListItem,
@@ -43,17 +51,22 @@ import type {
   Readiness,
   ReferralBeneficiary,
   ReferralOverview,
+  SegmentMembersResponse,
+  SerializedBlueprint,
   SourceEntry,
   StreamItem,
   StreamKind,
   StreamOverviewItem,
+  StudioSegment,
   Suppression,
   TargetingCatalog,
   TargetingEventName,
   TemplateCatalogEntry,
+  TemplateDetail,
   TemplatePreview,
   TemplateReport,
   TimelineEntry,
+  UpdateBlueprintBody,
   WebhookEndpoint,
 } from "./admin-api";
 
@@ -87,11 +100,14 @@ type DemoState = {
   alertHistory: AlertHistoryEntry[];
   apiKeys: ApiKey[];
   blueprints: BlueprintListItem[];
+  blueprintGraphs: Record<string, JourneyGraph>;
   campaigns: Campaign[];
   links: LinkDetail[];
   deals: Deal[];
   groups: AdminGroupDetail[];
   streams: StreamOverviewItem[];
+  studioTemplates: Map<string, TemplateDetail>;
+  segments: StudioSegment[];
   fxBase: string | null;
 };
 
@@ -666,6 +682,52 @@ function createInitialState(): DemoState {
     },
   ];
 
+  const blueprintGraphs: Record<string, JourneyGraph> = {
+    bp_enterprise_concierge: {
+      journeyId: "bp_enterprise_concierge",
+      nodes: [
+        {
+          id: "start",
+          type: "start",
+          title: "Trigger",
+          subtitle: "organization.created",
+        },
+        {
+          id: "step_1",
+          type: "send",
+          title: "Send concierge welcome",
+          subtitle: "activation-quickstart",
+          meta: { template: "activation-quickstart" },
+        },
+        {
+          id: "step_2",
+          type: "sleep",
+          title: "Wait 48 hours",
+          subtitle: "48 hours",
+          meta: { duration: { hours: 48 } },
+        },
+        {
+          id: "step_3",
+          type: "wait",
+          title: "Wait for repo connected",
+          subtitle: "repo.connected",
+          meta: { event: "repo.connected", timeout: { hours: 72 } },
+        },
+        {
+          id: "end",
+          type: "end-completed",
+          title: "Completed",
+        },
+      ],
+      edges: [
+        { id: "e_start_1", source: "start", target: "step_1", kind: "default" },
+        { id: "e_1_2", source: "step_1", target: "step_2", kind: "default" },
+        { id: "e_2_3", source: "step_2", target: "step_3", kind: "default" },
+        { id: "e_3_end", source: "step_3", target: "end", kind: "default" },
+      ],
+    },
+  };
+
   const campaigns: Campaign[] = [
     {
       id: "cmp_q4_release",
@@ -1069,6 +1131,52 @@ function createInitialState(): DemoState {
     },
   ];
 
+  const segments: StudioSegment[] = [
+    {
+      id: "pro-power-builders",
+      name: "Pro power builders",
+      description: "Pro-plan contacts with 5+ connected repositories.",
+      enabled: true,
+      targeting: {
+        type: "composite",
+        operator: "and",
+        conditions: [
+          { type: "property", property: "plan", operator: "eq", value: "pro" },
+          {
+            type: "property",
+            property: "reposConnected",
+            operator: "gte",
+            value: 5,
+          },
+        ],
+      },
+      archivedAt: null,
+      createdAt: isoAgo(60 * 24 * 12),
+      updatedAt: isoAgo(60 * 6),
+    },
+    {
+      id: "nps-promoters",
+      name: "NPS promoters (9–10)",
+      description: "Highly satisfied workspaces ready for case-study outreach.",
+      enabled: true,
+      targeting: {
+        type: "composite",
+        operator: "and",
+        conditions: [
+          {
+            type: "property",
+            property: "npsScore",
+            operator: "gte",
+            value: 9,
+          },
+        ],
+      },
+      archivedAt: null,
+      createdAt: isoAgo(60 * 24 * 7),
+      updatedAt: isoAgo(60 * 2),
+    },
+  ];
+
   return {
     journeys,
     buckets,
@@ -1083,11 +1191,14 @@ function createInitialState(): DemoState {
     alertHistory,
     apiKeys,
     blueprints,
+    blueprintGraphs,
     campaigns,
     links,
     deals,
     groups,
     streams,
+    studioTemplates: new Map(),
+    segments,
     fxBase: "USD",
   };
 }
@@ -1173,6 +1284,275 @@ function buildTemplatePreview(key: string): TemplatePreview {
     preview: "Rendered from React Email in @hogsend/engine",
     html,
     text: `${entry.defaultSubject}\n\nOpen Forgeline workspace: https://forgeline.dev/app`,
+    source: "code",
+  };
+}
+
+function demoInterpolate(
+  template: string,
+  props: Record<string, unknown>,
+  escapeHtml: boolean,
+): string {
+  const esc = (v: string) =>
+    v
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  return template.replace(
+    /\{\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}\}|\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g,
+    (_m, rawKey?: string, escKey?: string) => {
+      const path = rawKey ?? escKey ?? "";
+      let cur: unknown = props;
+      for (const seg of path.split(".")) {
+        if (cur && typeof cur === "object" && Object.hasOwn(cur, seg)) {
+          cur = (cur as Record<string, unknown>)[seg];
+        } else {
+          cur = undefined;
+          break;
+        }
+      }
+      if (cur === null || cur === undefined) return "";
+      const str = String(cur);
+      return escapeHtml && !rawKey ? esc(str) : str;
+    },
+  );
+}
+
+function demoHtmlToText(html: string): string {
+  return html
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function matchesDemoTargeting(
+  contact: Contact,
+  node: FlagTargeting | FlagTargetingCondition[],
+): boolean {
+  if (Array.isArray(node)) {
+    return node.every((c) => matchesDemoTargeting(contact, c));
+  }
+  if (node.type === "composite") {
+    if (node.conditions.length === 0) return true;
+    return node.operator === "and"
+      ? node.conditions.every((c) => matchesDemoTargeting(contact, c))
+      : node.conditions.some((c) => matchesDemoTargeting(contact, c));
+  }
+  if (node.type === "property") {
+    const val = contact.properties[node.property];
+    switch (node.operator) {
+      case "exists":
+        return val !== undefined && val !== null && val !== "";
+      case "not_exists":
+        return val === undefined || val === null || val === "";
+      case "eq":
+        return val === node.value || String(val) === String(node.value);
+      case "neq":
+        return val !== node.value && String(val) !== String(node.value);
+      case "gt":
+        return typeof val === "number" && val > Number(node.value);
+      case "gte":
+        return typeof val === "number" && val >= Number(node.value);
+      case "lt":
+        return typeof val === "number" && val < Number(node.value);
+      case "lte":
+        return typeof val === "number" && val <= Number(node.value);
+      case "contains":
+        return (
+          typeof val === "string" &&
+          val.toLowerCase().includes(String(node.value ?? "").toLowerCase())
+        );
+      default:
+        return true;
+    }
+  }
+  return true;
+}
+
+const RESERVED_EVENT_PREFIXES = [
+  "email.",
+  "email:",
+  "journey.",
+  "journey:",
+  "bucket.",
+  "bucket:",
+  "contact.",
+  "contact:",
+];
+
+function validateDemoBlueprintGraph(raw: unknown): BlueprintValidationReport {
+  const issues: BlueprintValidationIssue[] = [];
+  if (!raw || typeof raw !== "object") {
+    return {
+      valid: false,
+      issues: [
+        { path: [], code: "invalid_type", message: "Graph must be an object" },
+      ],
+    };
+  }
+  const graph = raw as Partial<JourneyGraph>;
+  if (!graph.journeyId || typeof graph.journeyId !== "string") {
+    issues.push({
+      path: ["journeyId"],
+      code: "invalid_string",
+      message: "journeyId is required",
+    });
+  }
+  const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph.edges) ? graph.edges : [];
+  const starts = nodes.filter((n) => n.type === "start");
+  if (starts.length === 0) {
+    issues.push({
+      path: ["nodes"],
+      code: "missing_start_node",
+      message: "graph has no start node — a blueprint needs exactly one",
+    });
+  } else if (starts.length > 1) {
+    issues.push({
+      nodeId: starts[1]?.id,
+      path: ["nodes"],
+      code: "multiple_start_nodes",
+      message: "a blueprint has exactly one start node",
+    });
+  }
+  const nodeIds = new Set<string>();
+  const templateKeys = new Set([
+    ...TEMPLATE_CATALOG.map((t) => t.key),
+    ...state.studioTemplates.keys(),
+  ]);
+  nodes.forEach((node, idx) => {
+    if (nodeIds.has(node.id)) {
+      issues.push({
+        nodeId: node.id,
+        path: ["nodes", idx, "id"],
+        code: "duplicate_node_id",
+        message: `node "${node.id}": duplicate node id`,
+      });
+    }
+    nodeIds.add(node.id);
+    if (node.type === "send") {
+      const tpl = node.meta?.template;
+      if (!tpl) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "template"],
+          code: "invalid_type",
+          message: `node "${node.id}": template is required`,
+        });
+      } else if (!templateKeys.has(tpl)) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "template"],
+          code: "unknown_template",
+          message: `node "${node.id}": "${tpl}" is not a registered template key`,
+        });
+      }
+    } else if (node.type === "sleep") {
+      const dur = node.meta?.duration;
+      if (
+        !dur ||
+        (dur.hours === undefined &&
+          dur.minutes === undefined &&
+          dur.seconds === undefined)
+      ) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "duration"],
+          code: "invalid_duration",
+          message: `node "${node.id}": duration must set hours, minutes, or seconds`,
+        });
+      }
+    } else if (node.type === "wait") {
+      if (!node.meta?.event) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "event"],
+          code: "invalid_type",
+          message: `node "${node.id}": event is required`,
+        });
+      }
+      const timeout = node.meta?.timeout;
+      if (
+        !timeout ||
+        (timeout.hours === undefined &&
+          timeout.minutes === undefined &&
+          timeout.seconds === undefined)
+      ) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "timeout"],
+          code: "invalid_duration",
+          message: `node "${node.id}": timeout must set hours, minutes, or seconds`,
+        });
+      }
+    } else if (node.type === "trigger") {
+      const ev = node.meta?.event;
+      if (!ev) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "event"],
+          code: "invalid_type",
+          message: `node "${node.id}": trigger event is required`,
+        });
+      } else if (
+        RESERVED_EVENT_PREFIXES.some((p) => ev.toLowerCase().startsWith(p))
+      ) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "event"],
+          code: "reserved_event",
+          message: `node "${node.id}": event "${ev}" uses a reserved namespace`,
+        });
+      }
+    }
+  });
+  edges.forEach((edge, idx) => {
+    if (!nodeIds.has(edge.source)) {
+      issues.push({
+        edgeId: edge.id,
+        path: ["edges", idx, "source"],
+        code: "unknown_edge_source",
+        message: `edge "${edge.id}": unknown source "${edge.source}"`,
+      });
+    }
+    if (!nodeIds.has(edge.target)) {
+      issues.push({
+        edgeId: edge.id,
+        path: ["edges", idx, "target"],
+        code: "unknown_edge_target",
+        message: `edge "${edge.id}": unknown target "${edge.target}"`,
+      });
+    }
+  });
+  return { valid: issues.length === 0, issues };
+}
+
+function buildBlueprintGraphResponse(
+  graph: JourneyGraph,
+): JourneyGraphResponse {
+  const nodes: JourneyGraphResponse["metrics"]["nodes"] = {};
+  for (const node of graph.nodes) {
+    nodes[node.id] = {
+      live: 0,
+      failed: 0,
+      ...(node.type === "send" && node.meta?.template
+        ? { templateKey: node.meta.template }
+        : {}),
+    };
+  }
+  return {
+    graph,
+    metrics: {
+      enrolled: 0,
+      terminals: { completed: 0, failed: 0, exited: 0 },
+      nodes,
+    },
   };
 }
 
@@ -2100,7 +2480,41 @@ export async function handleDemoRequest<T>(
   }
 
   // Blueprints
+  if (clean === "/v1/admin/blueprints/validate" && m === "POST") {
+    const graph = (body as { graph?: unknown } | undefined)?.graph;
+    return validateDemoBlueprintGraph(graph) as T;
+  }
   if (clean === "/v1/admin/blueprints") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as CreateBlueprintBody;
+      const now = new Date().toISOString();
+      const id = b.graph?.journeyId || `bp_${Date.now()}`;
+      const graph: JourneyGraph = { ...b.graph, journeyId: id };
+      const item: BlueprintListItem = {
+        id,
+        name: b.name,
+        description: b.description ?? null,
+        status: b.status ?? "draft",
+        version: 1,
+        triggerEvent: b.triggerEvent,
+        triggerWhere: b.triggerWhere ?? null,
+        entryLimit: b.entryLimit,
+        entryPeriod: b.entryPeriod ?? null,
+        exitOn: b.exitOn ?? null,
+        suppress: b.suppress ?? {},
+        source: b.source ?? "studio",
+        createdBy: b.createdBy ?? "demo@forgeline.dev",
+        promotedAt: null,
+        promotedToJourneyId: null,
+        createdAt: now,
+        updatedAt: now,
+        counts: { active: 0, waiting: 0, completed: 0, failed: 0, exited: 0 },
+      };
+      state.blueprints.unshift(item);
+      state.blueprintGraphs[id] = graph;
+      const serialized: SerializedBlueprint = { ...item, graph };
+      return { blueprint: serialized } as T;
+    }
     return {
       blueprints: state.blueprints,
       total: state.blueprints.length,
@@ -2109,17 +2523,35 @@ export async function handleDemoRequest<T>(
     } as T;
   }
   const bpActionMatch = clean.match(
-    /^\/v1\/admin\/blueprints\/([^/]+)\/(enable|disable|graph)$/,
+    /^\/v1\/admin\/blueprints\/([^/]+)\/(enable|disable|graph|promote)$/,
   );
   if (bpActionMatch) {
     const id = decodeURIComponent(bpActionMatch[1]!);
     const action = bpActionMatch[2]!;
-    if (action === "graph") return buildJourneyGraph(id) as T;
+    if (action === "graph") {
+      const stored = state.blueprintGraphs[id];
+      if (stored) {
+        return buildBlueprintGraphResponse(stored) as T;
+      }
+      return buildJourneyGraph(id) as T;
+    }
     const bp =
       state.blueprints.find((b) => b.id === id) ?? state.blueprints[0]!;
+    const graph =
+      state.blueprintGraphs[bp.id] ?? buildJourneyGraph(bp.id).graph;
+    if (action === "promote") {
+      const journeyId =
+        (body as { journeyId?: string } | undefined)?.journeyId ?? bp.id;
+      bp.status = "disabled";
+      bp.promotedAt = new Date().toISOString();
+      bp.promotedToJourneyId = journeyId;
+      bp.updatedAt = bp.promotedAt;
+      return { blueprint: { ...bp, graph } } as T;
+    }
     bp.status = action === "enable" ? "enabled" : "disabled";
+    bp.updatedAt = new Date().toISOString();
     return {
-      blueprint: { ...bp, graph: buildJourneyGraph(bp.id).graph },
+      blueprint: { ...bp, graph },
     } as T;
   }
   const bpMatch = clean.match(/^\/v1\/admin\/blueprints\/([^/]+)$/);
@@ -2127,6 +2559,27 @@ export async function handleDemoRequest<T>(
     const id = decodeURIComponent(bpMatch[1]!);
     const bp =
       state.blueprints.find((b) => b.id === id) ?? state.blueprints[0]!;
+    if (m === "PATCH" && body && typeof body === "object") {
+      const patch = body as UpdateBlueprintBody;
+      if (patch.name !== undefined) bp.name = patch.name;
+      if (patch.description !== undefined) bp.description = patch.description;
+      if (patch.triggerEvent !== undefined)
+        bp.triggerEvent = patch.triggerEvent;
+      if (patch.triggerWhere !== undefined)
+        bp.triggerWhere = patch.triggerWhere;
+      if (patch.entryLimit !== undefined) bp.entryLimit = patch.entryLimit;
+      if (patch.entryPeriod !== undefined) bp.entryPeriod = patch.entryPeriod;
+      if (patch.exitOn !== undefined) bp.exitOn = patch.exitOn;
+      if (patch.suppress !== undefined) bp.suppress = patch.suppress;
+      if (patch.graph !== undefined) {
+        state.blueprintGraphs[bp.id] = { ...patch.graph, journeyId: bp.id };
+        bp.version += 1;
+      }
+      bp.updatedAt = new Date().toISOString();
+      const graph =
+        state.blueprintGraphs[bp.id] ?? buildJourneyGraph(bp.id).graph;
+      return { blueprint: { ...bp, graph } } as T;
+    }
     const detail: BlueprintDetail = { ...bp, recentStates: [] };
     return { blueprint: detail } as T;
   }
@@ -2313,20 +2766,167 @@ export async function handleDemoRequest<T>(
     };
     return detail as T;
   }
-  if (clean === "/v1/admin/templates") {
-    return { templates: TEMPLATE_CATALOG } as T;
+  if (clean === "/v1/admin/templates" && method === "GET") {
+    const seen = new Set<string>();
+    const templates: TemplateCatalogEntry[] = TEMPLATE_CATALOG.map((entry) => {
+      seen.add(entry.key);
+      const override = state.studioTemplates.get(entry.key);
+      if (override) {
+        return {
+          key: entry.key,
+          name: override.name,
+          defaultSubject: override.subject,
+          preheader: override.preheader,
+          category: override.category,
+          hasPreview: true,
+          source: "override",
+          updatedAt: override.updatedAt,
+        };
+      }
+      return {
+        ...entry,
+        name: entry.key,
+        preheader: null,
+        source: "code",
+        updatedAt: null,
+      };
+    });
+    for (const tpl of state.studioTemplates.values()) {
+      if (seen.has(tpl.key)) continue;
+      templates.push({
+        key: tpl.key,
+        name: tpl.name,
+        defaultSubject: tpl.subject,
+        preheader: tpl.preheader,
+        category: tpl.category,
+        hasPreview: true,
+        source: "studio",
+        updatedAt: tpl.updatedAt,
+      });
+    }
+    return { templates } as T;
+  }
+  if (clean === "/v1/admin/templates" && method === "POST") {
+    const b = (body ?? {}) as {
+      key: string;
+      name: string;
+      subject: string;
+      preheader?: string | null;
+      category?: string | null;
+      bodyHtml: string;
+      bodyText?: string | null;
+      exampleProps?: Record<string, unknown>;
+    };
+    const nowIso = new Date().toISOString();
+    const isCode = TEMPLATE_CATALOG.some((t) => t.key === b.key);
+    const created: TemplateDetail = {
+      id: `tpl_${Date.now()}`,
+      key: b.key,
+      name: b.name,
+      subject: b.subject,
+      preheader: b.preheader ?? null,
+      category: b.category ?? null,
+      bodyHtml: b.bodyHtml,
+      bodyText: b.bodyText ?? null,
+      exampleProps: b.exampleProps ?? {},
+      source: isCode ? "override" : "studio",
+      hasCodeDefault: isCode,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    state.studioTemplates.set(b.key, created);
+    return { template: created } as T;
   }
   const tplPreviewMatch = clean.match(
     /^\/v1\/admin\/templates\/([^/]+)\/preview$/,
   );
   if (tplPreviewMatch) {
-    return buildTemplatePreview(decodeURIComponent(tplPreviewMatch[1]!)) as T;
+    const key = decodeURIComponent(tplPreviewMatch[1] ?? "");
+    const studioTpl = state.studioTemplates.get(key);
+    if (studioTpl) {
+      const mergedProps: Record<string, unknown> = {
+        name: "Maya",
+        unsubscribeUrl: "https://example.com/unsubscribe?preview=1",
+        ...studioTpl.exampleProps,
+      };
+      const html = demoInterpolate(studioTpl.bodyHtml, mergedProps, true);
+      const text =
+        studioTpl.bodyText && studioTpl.bodyText.trim().length > 0
+          ? demoInterpolate(studioTpl.bodyText, mergedProps, false)
+          : demoHtmlToText(html);
+      const preview: TemplatePreview = {
+        key: studioTpl.key,
+        subject: demoInterpolate(studioTpl.subject, mergedProps, false),
+        category: studioTpl.category,
+        preview: studioTpl.preheader
+          ? demoInterpolate(studioTpl.preheader, mergedProps, false)
+          : null,
+        html,
+        text,
+        source: studioTpl.source,
+      };
+      return preview as T;
+    }
+    return buildTemplatePreview(key) as T;
   }
   const tplTestMatch = clean.match(
     /^\/v1\/admin\/templates\/([^/]+)\/send-test$/,
   );
   if (tplTestMatch) {
     return { status: "sent", emailSendId: `eml_test_${Date.now()}` } as T;
+  }
+  const tplDetailMatch = clean.match(/^\/v1\/admin\/templates\/([^/]+)$/);
+  if (tplDetailMatch) {
+    const key = decodeURIComponent(tplDetailMatch[1] ?? "");
+    const isCode = TEMPLATE_CATALOG.some((t) => t.key === key);
+    if (method === "GET") {
+      const studioTpl = state.studioTemplates.get(key);
+      if (studioTpl) {
+        return { template: studioTpl } as T;
+      }
+      const codePreview = buildTemplatePreview(key);
+      const detail: TemplateDetail = {
+        id: null,
+        key,
+        name: key,
+        subject: codePreview.subject,
+        preheader: codePreview.preview,
+        category: codePreview.category,
+        bodyHtml: codePreview.html,
+        bodyText: codePreview.text,
+        exampleProps: { name: "Maya" },
+        source: "code",
+        hasCodeDefault: isCode,
+        createdAt: null,
+        updatedAt: null,
+      };
+      return { template: detail } as T;
+    }
+    if (method === "PATCH") {
+      const existing = state.studioTemplates.get(key);
+      if (existing) {
+        const b = (body ?? {}) as Partial<TemplateDetail>;
+        const updated: TemplateDetail = {
+          ...existing,
+          ...(b.name !== undefined ? { name: b.name } : {}),
+          ...(b.subject !== undefined ? { subject: b.subject } : {}),
+          ...(b.preheader !== undefined ? { preheader: b.preheader } : {}),
+          ...(b.category !== undefined ? { category: b.category } : {}),
+          ...(b.bodyHtml !== undefined ? { bodyHtml: b.bodyHtml } : {}),
+          ...(b.bodyText !== undefined ? { bodyText: b.bodyText } : {}),
+          ...(b.exampleProps !== undefined
+            ? { exampleProps: b.exampleProps }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        state.studioTemplates.set(key, updated);
+        return { template: updated } as T;
+      }
+    }
+    if (method === "DELETE") {
+      state.studioTemplates.delete(key);
+      return { deleted: true, revertedToCode: isCode, key } as T;
+    }
   }
   const tplReportMatch = clean.match(
     /^\/v1\/admin\/reporting\/templates\/([^/]+)$/,
@@ -2410,6 +3010,90 @@ export async function handleDemoRequest<T>(
     state.contacts = state.contacts.filter((c) => c.id !== duplicate.id);
     state.preferences.delete(duplicate.id);
     return { contact: primary, merged: true } as T;
+  }
+
+  // Studio Dynamic Segments
+  if (clean === "/v1/admin/segments" && method === "GET") {
+    return {
+      segments: state.segments.filter((s) => s.archivedAt === null),
+    } as T;
+  }
+  if (clean === "/v1/admin/segments" && method === "POST") {
+    const b = (body ?? {}) as {
+      id: string;
+      name: string;
+      description?: string | null;
+      enabled?: boolean;
+      targeting: FlagTargeting | FlagTargetingCondition[];
+    };
+    const nowIso = new Date().toISOString();
+    const segment: StudioSegment = {
+      id: b.id,
+      name: b.name,
+      description: b.description ?? null,
+      enabled: b.enabled ?? true,
+      targeting: b.targeting ?? [],
+      archivedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const idx = state.segments.findIndex((s) => s.id === b.id);
+    if (idx >= 0) {
+      state.segments[idx] = segment;
+    } else {
+      state.segments.unshift(segment);
+    }
+    return { segment } as T;
+  }
+  const segmentMembersMatch = clean.match(
+    /^\/v1\/admin\/segments\/([^/]+)\/members$/,
+  );
+  if (segmentMembersMatch) {
+    const id = decodeURIComponent(segmentMembersMatch[1] ?? "");
+    const seg = state.segments.find((s) => s.id === id && !s.archivedAt);
+    const limit = Number(query?.limit ?? 50);
+    const offset = Number(query?.offset ?? 0);
+    const matched = seg
+      ? state.contacts.filter((c) => matchesDemoTargeting(c, seg.targeting))
+      : [];
+    const res: SegmentMembersResponse = {
+      segmentId: id,
+      members: matched.slice(offset, offset + limit).map((c) => ({
+        contactId: c.id,
+        externalId: c.externalId ?? null,
+        anonymousId: null,
+        email: c.email ?? null,
+        properties: c.properties,
+        updatedAt: c.lastSeenAt ?? c.firstSeenAt,
+      })),
+      total: matched.length,
+      sampled: state.contacts.length,
+      estimatedTotal: matched.length,
+      limit,
+      offset,
+    };
+    return res as T;
+  }
+  const segmentMatch = clean.match(/^\/v1\/admin\/segments\/([^/]+)$/);
+  if (segmentMatch) {
+    const id = decodeURIComponent(segmentMatch[1] ?? "");
+    const seg = state.segments.find((s) => s.id === id && !s.archivedAt);
+    if (method === "GET") {
+      return { segment: seg } as T;
+    }
+    if (method === "PATCH" && seg) {
+      const b = (body ?? {}) as Partial<StudioSegment>;
+      if (b.name !== undefined) seg.name = b.name;
+      if (b.description !== undefined) seg.description = b.description;
+      if (b.enabled !== undefined) seg.enabled = b.enabled;
+      if (b.targeting !== undefined) seg.targeting = b.targeting;
+      seg.updatedAt = new Date().toISOString();
+      return { segment: seg } as T;
+    }
+    if (method === "DELETE" && seg) {
+      seg.archivedAt = new Date().toISOString();
+      return { deleted: true, id } as T;
+    }
   }
 
   // Contacts
@@ -3150,6 +3834,44 @@ export async function handleDemoRequest<T>(
 
   // Campaigns
   if (clean === "/v1/admin/campaigns") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as CreateCampaignBody;
+      const audienceKind = b.list ? "list" : "bucket";
+      const audienceId = b.list ?? b.bucket ?? "product-updates";
+      const scheduledAt = b.sendAt ?? null;
+      const isScheduled =
+        scheduledAt !== null && new Date(scheduledAt).getTime() > Date.now();
+      const status = isScheduled ? "scheduled" : "queued";
+      const created: Campaign = {
+        id: `cmp_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        name: b.name ?? `Campaign to ${audienceKind} ${audienceId}`,
+        status,
+        audienceKind,
+        audienceId,
+        templateKey: b.template,
+        subject: b.subject ?? null,
+        fromEmail: b.from ?? null,
+        totalRecipients: 0,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        steps: null,
+        currentStep: 0,
+        nextStepAt: null,
+        scheduledAt,
+        canceledAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      state.campaigns.unshift(created);
+      const response: CreateCampaignResponse = {
+        campaignId: created.id,
+        status: created.status,
+        scheduledAt: created.scheduledAt,
+      };
+      return response as T;
+    }
     return { campaigns: state.campaigns, hasMore: false } as T;
   }
   const cmpStatsMatch = clean.match(/^\/v1\/admin\/campaigns\/([^/]+)\/stats$/);
@@ -3167,9 +3889,22 @@ export async function handleDemoRequest<T>(
     };
     return stats as T;
   }
-  const cmpMatch = clean.match(/^\/v1\/admin\/campaigns\/([^/]+)/);
+  const cmpCancelMatch = clean.match(
+    /^\/v1\/admin\/campaigns\/([^/]+)\/cancel$/,
+  );
+  if (cmpCancelMatch && m === "POST") {
+    const id = decodeURIComponent(cmpCancelMatch[1]!);
+    const target =
+      state.campaigns.find((c) => c.id === id) ?? state.campaigns[0]!;
+    target.status = "canceled";
+    target.canceledAt = new Date().toISOString();
+    return target as T;
+  }
+  const cmpMatch = clean.match(/^\/v1\/admin\/campaigns\/([^/]+)$/);
   if (cmpMatch) {
-    return state.campaigns[0] as T;
+    const id = decodeURIComponent(cmpMatch[1]!);
+    return (state.campaigns.find((c) => c.id === id) ??
+      state.campaigns[0]) as T;
   }
 
   // Flags
