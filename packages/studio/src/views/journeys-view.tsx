@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import {
   EmptyState,
@@ -8,7 +9,7 @@ import {
   TableSkeleton,
 } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { DocLink } from "@/components/ui/doc-link";
 import {
@@ -188,6 +189,15 @@ export function JourneysView() {
       <PageHeader
         title="Journeys"
         description="Lifecycle journeys — defined in code or as JSON blueprints — completion rates, and per-journey funnels."
+        action={
+          <Link
+            to="/journeys/blueprints/new"
+            className={buttonVariants({ size: "sm" })}
+          >
+            <Plus className="h-4 w-4" />
+            New journey
+          </Link>
+        }
       />
 
       {!isPending && !isError && blueprintsQuery.isError ? (
@@ -230,9 +240,16 @@ export function JourneysView() {
         ) : (
           <EmptyState
             title="No journeys registered"
-            description="Journeys are defined in code with defineJourney(), or as JSON blueprints created via MCP — either way, they'll show up here."
+            description="Create a structured blueprint right here in Studio, or define a code journey with defineJourney()."
             action={
               <>
+                <Link
+                  to="/journeys/blueprints/new"
+                  className={buttonVariants({ size: "sm" })}
+                >
+                  <Plus className="h-4 w-4" />
+                  New journey
+                </Link>
                 <DocLink href={links.journeys}>How to create a journey</DocLink>
                 <DocLink href={links.recipes} variant="ghost">
                   Recipes

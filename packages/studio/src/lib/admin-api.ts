@@ -847,10 +847,82 @@ export function getBlueprintGraph(id: string) {
   );
 }
 
-// What /enable and /disable actually return (`serializeBlueprint(row)`,
-// engine's routes/admin/blueprints.ts) — no `counts`/`recentStates` (unlike
-// `BlueprintDetail`, only GET /:id adds those), but it DOES include `graph`.
-type SerializedBlueprint = BlueprintBase & { graph: JourneyGraph };
+// What /enable, /disable, create, update, and promote return
+// (`serializeBlueprint(row)`, engine's routes/admin/blueprints.ts) — no
+// `counts`/`recentStates`, but it DOES include `graph`.
+export type SerializedBlueprint = BlueprintBase & { graph: JourneyGraph };
+
+export type BlueprintValidationIssue = {
+  nodeId?: string;
+  edgeId?: string;
+  path: (string | number)[];
+  code: string;
+  message: string;
+};
+
+export type BlueprintValidationReport = {
+  valid: boolean;
+  issues: BlueprintValidationIssue[];
+};
+
+export type BlueprintDurationInput = {
+  hours?: number;
+  minutes?: number;
+  seconds?: number;
+};
+
+export type CreateBlueprintBody = {
+  name: string;
+  description?: string;
+  status?: "draft" | "enabled";
+  triggerEvent: string;
+  triggerWhere?: JourneyCondition[];
+  entryLimit: "once" | "once_per_period" | "unlimited";
+  entryPeriod?: BlueprintDurationInput;
+  exitOn?: Array<{ event: string; where?: JourneyCondition[] }>;
+  suppress: BlueprintDurationInput;
+  graph: JourneyGraph;
+  source: BlueprintSource;
+  createdBy?: string;
+};
+
+export type UpdateBlueprintBody = {
+  name?: string;
+  description?: string | null;
+  triggerEvent?: string;
+  triggerWhere?: JourneyCondition[] | null;
+  entryLimit?: "once" | "once_per_period" | "unlimited";
+  entryPeriod?: BlueprintDurationInput | null;
+  exitOn?: Array<{ event: string; where?: JourneyCondition[] }> | null;
+  suppress?: BlueprintDurationInput;
+  graph?: JourneyGraph;
+};
+
+export function createBlueprint(body: CreateBlueprintBody) {
+  return api.post<{ blueprint: SerializedBlueprint }>("/v1/admin/blueprints", {
+    json: body,
+  });
+}
+
+export function updateBlueprint(id: string, body: UpdateBlueprintBody) {
+  return api.patch<{ blueprint: SerializedBlueprint }>(
+    `/v1/admin/blueprints/${encodeURIComponent(id)}`,
+    { json: body },
+  );
+}
+
+export function validateBlueprint(graph: JourneyGraph) {
+  return api.post<BlueprintValidationReport>("/v1/admin/blueprints/validate", {
+    json: { graph },
+  });
+}
+
+export function promoteBlueprint(id: string, journeyId: string) {
+  return api.post<{ blueprint: SerializedBlueprint }>(
+    `/v1/admin/blueprints/${encodeURIComponent(id)}/promote`,
+    { json: { journeyId } },
+  );
+}
 
 export function enableBlueprint(id: string) {
   return api.post<{ blueprint: SerializedBlueprint }>(
@@ -2818,6 +2890,30 @@ export function getCampaignStats(id: string) {
  * at the next chunk boundary; already-dispatched sends are not recalled.
  * Terminal campaigns reject with a 409.
  */
+export type CreateCampaignBody = {
+  name?: string;
+  list?: string;
+  bucket?: string;
+  template: string;
+  props?: Record<string, unknown>;
+  from?: string;
+  subject?: string;
+  sendAt?: string;
+  idempotencyKey?: string;
+};
+
+export type CreateCampaignResponse = {
+  campaignId: string;
+  status: string;
+  scheduledAt?: string | null;
+};
+
+export function createCampaign(body: CreateCampaignBody) {
+  return api.post<CreateCampaignResponse>("/v1/admin/campaigns", {
+    json: body,
+  });
+}
+
 export function cancelCampaign(id: string) {
   return api.post<Campaign>(
     `/v1/admin/campaigns/${encodeURIComponent(id)}/cancel`,

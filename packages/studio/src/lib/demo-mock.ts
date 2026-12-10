@@ -6,6 +6,8 @@ import type {
   AttributionRow,
   BlueprintDetail,
   BlueprintListItem,
+  BlueprintValidationIssue,
+  BlueprintValidationReport,
   BucketDetail,
   BucketListItem,
   BucketMetric,
@@ -17,6 +19,9 @@ import type {
   ConversionRow,
   ConversionsStats,
   ConversionTiming,
+  CreateBlueprintBody,
+  CreateCampaignBody,
+  CreateCampaignResponse,
   Deal,
   DealsStats,
   DealsTimeseries,
@@ -33,6 +38,7 @@ import type {
   Integration,
   JourneyDetail,
   JourneyFunnel,
+  JourneyGraph,
   JourneyGraphResponse,
   JourneyImpact,
   JourneyListItem,
@@ -46,6 +52,7 @@ import type {
   ReferralBeneficiary,
   ReferralOverview,
   SegmentMembersResponse,
+  SerializedBlueprint,
   SourceEntry,
   StreamItem,
   StreamKind,
@@ -59,6 +66,7 @@ import type {
   TemplatePreview,
   TemplateReport,
   TimelineEntry,
+  UpdateBlueprintBody,
   WebhookEndpoint,
 } from "./admin-api";
 
@@ -92,6 +100,7 @@ type DemoState = {
   alertHistory: AlertHistoryEntry[];
   apiKeys: ApiKey[];
   blueprints: BlueprintListItem[];
+  blueprintGraphs: Record<string, JourneyGraph>;
   campaigns: Campaign[];
   links: LinkDetail[];
   deals: Deal[];
@@ -673,6 +682,52 @@ function createInitialState(): DemoState {
     },
   ];
 
+  const blueprintGraphs: Record<string, JourneyGraph> = {
+    bp_enterprise_concierge: {
+      journeyId: "bp_enterprise_concierge",
+      nodes: [
+        {
+          id: "start",
+          type: "start",
+          title: "Trigger",
+          subtitle: "organization.created",
+        },
+        {
+          id: "step_1",
+          type: "send",
+          title: "Send concierge welcome",
+          subtitle: "activation-quickstart",
+          meta: { template: "activation-quickstart" },
+        },
+        {
+          id: "step_2",
+          type: "sleep",
+          title: "Wait 48 hours",
+          subtitle: "48 hours",
+          meta: { duration: { hours: 48 } },
+        },
+        {
+          id: "step_3",
+          type: "wait",
+          title: "Wait for repo connected",
+          subtitle: "repo.connected",
+          meta: { event: "repo.connected", timeout: { hours: 72 } },
+        },
+        {
+          id: "end",
+          type: "end-completed",
+          title: "Completed",
+        },
+      ],
+      edges: [
+        { id: "e_start_1", source: "start", target: "step_1", kind: "default" },
+        { id: "e_1_2", source: "step_1", target: "step_2", kind: "default" },
+        { id: "e_2_3", source: "step_2", target: "step_3", kind: "default" },
+        { id: "e_3_end", source: "step_3", target: "end", kind: "default" },
+      ],
+    },
+  };
+
   const campaigns: Campaign[] = [
     {
       id: "cmp_q4_release",
@@ -1136,6 +1191,7 @@ function createInitialState(): DemoState {
     alertHistory,
     apiKeys,
     blueprints,
+    blueprintGraphs,
     campaigns,
     links,
     deals,
@@ -1317,6 +1373,187 @@ function matchesDemoTargeting(
     }
   }
   return true;
+}
+
+const RESERVED_EVENT_PREFIXES = [
+  "email.",
+  "email:",
+  "journey.",
+  "journey:",
+  "bucket.",
+  "bucket:",
+  "contact.",
+  "contact:",
+];
+
+function validateDemoBlueprintGraph(raw: unknown): BlueprintValidationReport {
+  const issues: BlueprintValidationIssue[] = [];
+  if (!raw || typeof raw !== "object") {
+    return {
+      valid: false,
+      issues: [
+        { path: [], code: "invalid_type", message: "Graph must be an object" },
+      ],
+    };
+  }
+  const graph = raw as Partial<JourneyGraph>;
+  if (!graph.journeyId || typeof graph.journeyId !== "string") {
+    issues.push({
+      path: ["journeyId"],
+      code: "invalid_string",
+      message: "journeyId is required",
+    });
+  }
+  const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph.edges) ? graph.edges : [];
+  const starts = nodes.filter((n) => n.type === "start");
+  if (starts.length === 0) {
+    issues.push({
+      path: ["nodes"],
+      code: "missing_start_node",
+      message: "graph has no start node — a blueprint needs exactly one",
+    });
+  } else if (starts.length > 1) {
+    issues.push({
+      nodeId: starts[1]?.id,
+      path: ["nodes"],
+      code: "multiple_start_nodes",
+      message: "a blueprint has exactly one start node",
+    });
+  }
+  const nodeIds = new Set<string>();
+  const templateKeys = new Set([
+    ...TEMPLATE_CATALOG.map((t) => t.key),
+    ...state.studioTemplates.keys(),
+  ]);
+  nodes.forEach((node, idx) => {
+    if (nodeIds.has(node.id)) {
+      issues.push({
+        nodeId: node.id,
+        path: ["nodes", idx, "id"],
+        code: "duplicate_node_id",
+        message: `node "${node.id}": duplicate node id`,
+      });
+    }
+    nodeIds.add(node.id);
+    if (node.type === "send") {
+      const tpl = node.meta?.template;
+      if (!tpl) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "template"],
+          code: "invalid_type",
+          message: `node "${node.id}": template is required`,
+        });
+      } else if (!templateKeys.has(tpl)) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "template"],
+          code: "unknown_template",
+          message: `node "${node.id}": "${tpl}" is not a registered template key`,
+        });
+      }
+    } else if (node.type === "sleep") {
+      const dur = node.meta?.duration;
+      if (
+        !dur ||
+        (dur.hours === undefined &&
+          dur.minutes === undefined &&
+          dur.seconds === undefined)
+      ) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "duration"],
+          code: "invalid_duration",
+          message: `node "${node.id}": duration must set hours, minutes, or seconds`,
+        });
+      }
+    } else if (node.type === "wait") {
+      if (!node.meta?.event) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "event"],
+          code: "invalid_type",
+          message: `node "${node.id}": event is required`,
+        });
+      }
+      const timeout = node.meta?.timeout;
+      if (
+        !timeout ||
+        (timeout.hours === undefined &&
+          timeout.minutes === undefined &&
+          timeout.seconds === undefined)
+      ) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "timeout"],
+          code: "invalid_duration",
+          message: `node "${node.id}": timeout must set hours, minutes, or seconds`,
+        });
+      }
+    } else if (node.type === "trigger") {
+      const ev = node.meta?.event;
+      if (!ev) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "event"],
+          code: "invalid_type",
+          message: `node "${node.id}": trigger event is required`,
+        });
+      } else if (
+        RESERVED_EVENT_PREFIXES.some((p) => ev.toLowerCase().startsWith(p))
+      ) {
+        issues.push({
+          nodeId: node.id,
+          path: ["nodes", idx, "meta", "event"],
+          code: "reserved_event",
+          message: `node "${node.id}": event "${ev}" uses a reserved namespace`,
+        });
+      }
+    }
+  });
+  edges.forEach((edge, idx) => {
+    if (!nodeIds.has(edge.source)) {
+      issues.push({
+        edgeId: edge.id,
+        path: ["edges", idx, "source"],
+        code: "unknown_edge_source",
+        message: `edge "${edge.id}": unknown source "${edge.source}"`,
+      });
+    }
+    if (!nodeIds.has(edge.target)) {
+      issues.push({
+        edgeId: edge.id,
+        path: ["edges", idx, "target"],
+        code: "unknown_edge_target",
+        message: `edge "${edge.id}": unknown target "${edge.target}"`,
+      });
+    }
+  });
+  return { valid: issues.length === 0, issues };
+}
+
+function buildBlueprintGraphResponse(
+  graph: JourneyGraph,
+): JourneyGraphResponse {
+  const nodes: JourneyGraphResponse["metrics"]["nodes"] = {};
+  for (const node of graph.nodes) {
+    nodes[node.id] = {
+      live: 0,
+      failed: 0,
+      ...(node.type === "send" && node.meta?.template
+        ? { templateKey: node.meta.template }
+        : {}),
+    };
+  }
+  return {
+    graph,
+    metrics: {
+      enrolled: 0,
+      terminals: { completed: 0, failed: 0, exited: 0 },
+      nodes,
+    },
+  };
 }
 
 function buildJourneyGraph(journeyId: string): JourneyGraphResponse {
@@ -2243,7 +2480,41 @@ export async function handleDemoRequest<T>(
   }
 
   // Blueprints
+  if (clean === "/v1/admin/blueprints/validate" && m === "POST") {
+    const graph = (body as { graph?: unknown } | undefined)?.graph;
+    return validateDemoBlueprintGraph(graph) as T;
+  }
   if (clean === "/v1/admin/blueprints") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as CreateBlueprintBody;
+      const now = new Date().toISOString();
+      const id = b.graph?.journeyId || `bp_${Date.now()}`;
+      const graph: JourneyGraph = { ...b.graph, journeyId: id };
+      const item: BlueprintListItem = {
+        id,
+        name: b.name,
+        description: b.description ?? null,
+        status: b.status ?? "draft",
+        version: 1,
+        triggerEvent: b.triggerEvent,
+        triggerWhere: b.triggerWhere ?? null,
+        entryLimit: b.entryLimit,
+        entryPeriod: b.entryPeriod ?? null,
+        exitOn: b.exitOn ?? null,
+        suppress: b.suppress ?? {},
+        source: b.source ?? "studio",
+        createdBy: b.createdBy ?? "demo@forgeline.dev",
+        promotedAt: null,
+        promotedToJourneyId: null,
+        createdAt: now,
+        updatedAt: now,
+        counts: { active: 0, waiting: 0, completed: 0, failed: 0, exited: 0 },
+      };
+      state.blueprints.unshift(item);
+      state.blueprintGraphs[id] = graph;
+      const serialized: SerializedBlueprint = { ...item, graph };
+      return { blueprint: serialized } as T;
+    }
     return {
       blueprints: state.blueprints,
       total: state.blueprints.length,
@@ -2252,17 +2523,35 @@ export async function handleDemoRequest<T>(
     } as T;
   }
   const bpActionMatch = clean.match(
-    /^\/v1\/admin\/blueprints\/([^/]+)\/(enable|disable|graph)$/,
+    /^\/v1\/admin\/blueprints\/([^/]+)\/(enable|disable|graph|promote)$/,
   );
   if (bpActionMatch) {
     const id = decodeURIComponent(bpActionMatch[1]!);
     const action = bpActionMatch[2]!;
-    if (action === "graph") return buildJourneyGraph(id) as T;
+    if (action === "graph") {
+      const stored = state.blueprintGraphs[id];
+      if (stored) {
+        return buildBlueprintGraphResponse(stored) as T;
+      }
+      return buildJourneyGraph(id) as T;
+    }
     const bp =
       state.blueprints.find((b) => b.id === id) ?? state.blueprints[0]!;
+    const graph =
+      state.blueprintGraphs[bp.id] ?? buildJourneyGraph(bp.id).graph;
+    if (action === "promote") {
+      const journeyId =
+        (body as { journeyId?: string } | undefined)?.journeyId ?? bp.id;
+      bp.status = "disabled";
+      bp.promotedAt = new Date().toISOString();
+      bp.promotedToJourneyId = journeyId;
+      bp.updatedAt = bp.promotedAt;
+      return { blueprint: { ...bp, graph } } as T;
+    }
     bp.status = action === "enable" ? "enabled" : "disabled";
+    bp.updatedAt = new Date().toISOString();
     return {
-      blueprint: { ...bp, graph: buildJourneyGraph(bp.id).graph },
+      blueprint: { ...bp, graph },
     } as T;
   }
   const bpMatch = clean.match(/^\/v1\/admin\/blueprints\/([^/]+)$/);
@@ -2270,6 +2559,27 @@ export async function handleDemoRequest<T>(
     const id = decodeURIComponent(bpMatch[1]!);
     const bp =
       state.blueprints.find((b) => b.id === id) ?? state.blueprints[0]!;
+    if (m === "PATCH" && body && typeof body === "object") {
+      const patch = body as UpdateBlueprintBody;
+      if (patch.name !== undefined) bp.name = patch.name;
+      if (patch.description !== undefined) bp.description = patch.description;
+      if (patch.triggerEvent !== undefined)
+        bp.triggerEvent = patch.triggerEvent;
+      if (patch.triggerWhere !== undefined)
+        bp.triggerWhere = patch.triggerWhere;
+      if (patch.entryLimit !== undefined) bp.entryLimit = patch.entryLimit;
+      if (patch.entryPeriod !== undefined) bp.entryPeriod = patch.entryPeriod;
+      if (patch.exitOn !== undefined) bp.exitOn = patch.exitOn;
+      if (patch.suppress !== undefined) bp.suppress = patch.suppress;
+      if (patch.graph !== undefined) {
+        state.blueprintGraphs[bp.id] = { ...patch.graph, journeyId: bp.id };
+        bp.version += 1;
+      }
+      bp.updatedAt = new Date().toISOString();
+      const graph =
+        state.blueprintGraphs[bp.id] ?? buildJourneyGraph(bp.id).graph;
+      return { blueprint: { ...bp, graph } } as T;
+    }
     const detail: BlueprintDetail = { ...bp, recentStates: [] };
     return { blueprint: detail } as T;
   }
@@ -3524,6 +3834,44 @@ export async function handleDemoRequest<T>(
 
   // Campaigns
   if (clean === "/v1/admin/campaigns") {
+    if (m === "POST" && body && typeof body === "object") {
+      const b = body as CreateCampaignBody;
+      const audienceKind = b.list ? "list" : "bucket";
+      const audienceId = b.list ?? b.bucket ?? "product-updates";
+      const scheduledAt = b.sendAt ?? null;
+      const isScheduled =
+        scheduledAt !== null && new Date(scheduledAt).getTime() > Date.now();
+      const status = isScheduled ? "scheduled" : "queued";
+      const created: Campaign = {
+        id: `cmp_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        name: b.name ?? `Campaign to ${audienceKind} ${audienceId}`,
+        status,
+        audienceKind,
+        audienceId,
+        templateKey: b.template,
+        subject: b.subject ?? null,
+        fromEmail: b.from ?? null,
+        totalRecipients: 0,
+        sentCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        steps: null,
+        currentStep: 0,
+        nextStepAt: null,
+        scheduledAt,
+        canceledAt: null,
+        startedAt: null,
+        completedAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      state.campaigns.unshift(created);
+      const response: CreateCampaignResponse = {
+        campaignId: created.id,
+        status: created.status,
+        scheduledAt: created.scheduledAt,
+      };
+      return response as T;
+    }
     return { campaigns: state.campaigns, hasMore: false } as T;
   }
   const cmpStatsMatch = clean.match(/^\/v1\/admin\/campaigns\/([^/]+)\/stats$/);
@@ -3541,9 +3889,22 @@ export async function handleDemoRequest<T>(
     };
     return stats as T;
   }
-  const cmpMatch = clean.match(/^\/v1\/admin\/campaigns\/([^/]+)/);
+  const cmpCancelMatch = clean.match(
+    /^\/v1\/admin\/campaigns\/([^/]+)\/cancel$/,
+  );
+  if (cmpCancelMatch && m === "POST") {
+    const id = decodeURIComponent(cmpCancelMatch[1]!);
+    const target =
+      state.campaigns.find((c) => c.id === id) ?? state.campaigns[0]!;
+    target.status = "canceled";
+    target.canceledAt = new Date().toISOString();
+    return target as T;
+  }
+  const cmpMatch = clean.match(/^\/v1\/admin\/campaigns\/([^/]+)$/);
   if (cmpMatch) {
-    return state.campaigns[0] as T;
+    const id = decodeURIComponent(cmpMatch[1]!);
+    return (state.campaigns.find((c) => c.id === id) ??
+      state.campaigns[0]) as T;
   }
 
   // Flags

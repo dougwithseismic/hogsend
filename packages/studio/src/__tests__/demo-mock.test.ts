@@ -6,8 +6,11 @@ import type {
   AlertHistoryEntry,
   AlertRule,
   ApiKey,
+  BlueprintValidationReport,
   BucketListItem,
+  Campaign,
   Contact,
+  CreateCampaignResponse,
   CreatedWebhookEndpoint,
   EmailDetail,
   EventListItem,
@@ -23,6 +26,7 @@ import type {
   RotatedApiKey,
   RotatedWebhookSecret,
   SegmentMembersResponse,
+  SerializedBlueprint,
   StreamItem,
   StudioSegment,
   Suppression,
@@ -642,5 +646,173 @@ describe("Forgeline static demo mock adapter", () => {
       "/v1/admin/segments/demo-pro-segment",
     );
     expect(removed.deleted).toBe(true);
+  });
+
+  it("supports creating immediate and scheduled campaigns in memory", async () => {
+    const immediate = await handleDemoRequest<CreateCampaignResponse>(
+      "POST",
+      "/v1/admin/campaigns",
+      undefined,
+      {
+        name: "Demo Launch Broadcast",
+        list: "product-updates",
+        template: "marketing-product-update",
+        subject: "Launch announcement",
+      },
+    );
+    expect(immediate.campaignId).toContain("cmp_");
+    expect(immediate.status).toBe("queued");
+
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    const scheduled = await handleDemoRequest<CreateCampaignResponse>(
+      "POST",
+      "/v1/admin/campaigns",
+      undefined,
+      {
+        name: "Demo Scheduled VIP Blast",
+        bucket: "power-users",
+        template: "marketing-product-update",
+        sendAt: futureIso,
+      },
+    );
+    expect(scheduled.status).toBe("scheduled");
+    expect(scheduled.scheduledAt).toBe(futureIso);
+
+    const detail = await handleDemoRequest<Campaign>(
+      "GET",
+      `/v1/admin/campaigns/${scheduled.campaignId}`,
+    );
+    expect(detail.id).toBe(scheduled.campaignId);
+    expect(detail.audienceKind).toBe("bucket");
+    expect(detail.audienceId).toBe("power-users");
+
+    const canceled = await handleDemoRequest<Campaign>(
+      "POST",
+      `/v1/admin/campaigns/${scheduled.campaignId}/cancel`,
+    );
+    expect(canceled.status).toBe("canceled");
+  });
+
+  it("supports validating, creating, updating, and promoting journey blueprints in memory", async () => {
+    const validGraph = {
+      journeyId: "demo-trial-drip",
+      nodes: [
+        {
+          id: "start",
+          type: "start" as const,
+          title: "Trigger",
+          subtitle: "user.signed_up",
+        },
+        {
+          id: "step_1",
+          type: "send" as const,
+          title: "Send welcome",
+          meta: { template: "activation-quickstart" },
+        },
+        {
+          id: "step_2",
+          type: "sleep" as const,
+          title: "Wait 24h",
+          meta: { duration: { hours: 24 } },
+        },
+        { id: "end", type: "end-completed" as const, title: "Completed" },
+      ],
+      edges: [
+        {
+          id: "e0",
+          source: "start",
+          target: "step_1",
+          kind: "default" as const,
+        },
+        {
+          id: "e1",
+          source: "step_1",
+          target: "step_2",
+          kind: "default" as const,
+        },
+        { id: "e2", source: "step_2", target: "end", kind: "default" as const },
+      ],
+    };
+
+    const validReport = await handleDemoRequest<BlueprintValidationReport>(
+      "POST",
+      "/v1/admin/blueprints/validate",
+      undefined,
+      { graph: validGraph },
+    );
+    expect(validReport.valid).toBe(true);
+    expect(validReport.issues).toEqual([]);
+
+    const invalidReport = await handleDemoRequest<BlueprintValidationReport>(
+      "POST",
+      "/v1/admin/blueprints/validate",
+      undefined,
+      {
+        graph: {
+          ...validGraph,
+          nodes: [
+            validGraph.nodes[0],
+            {
+              id: "step_bad",
+              type: "send",
+              title: "Unknown tpl",
+              meta: { template: "does-not-exist" },
+            },
+          ],
+          edges: [{ id: "e0", source: "start", target: "step_bad" }],
+        },
+      },
+    );
+    expect(invalidReport.valid).toBe(false);
+    expect(invalidReport.issues[0]?.code).toBe("unknown_template");
+
+    const created = await handleDemoRequest<{ blueprint: SerializedBlueprint }>(
+      "POST",
+      "/v1/admin/blueprints",
+      undefined,
+      {
+        name: "Demo Trial Drip",
+        description: "Created from unit test",
+        status: "draft",
+        triggerEvent: "user.signed_up",
+        entryLimit: "once",
+        suppress: { hours: 24 },
+        graph: validGraph,
+        source: "studio",
+      },
+    );
+    expect(created.blueprint.id).toBe("demo-trial-drip");
+    expect(created.blueprint.status).toBe("draft");
+    expect(created.blueprint.version).toBe(1);
+
+    const updated = await handleDemoRequest<{ blueprint: SerializedBlueprint }>(
+      "PATCH",
+      `/v1/admin/blueprints/${created.blueprint.id}`,
+      undefined,
+      {
+        name: "Demo Trial Drip v2",
+        graph: validGraph,
+      },
+    );
+    expect(updated.blueprint.name).toBe("Demo Trial Drip v2");
+    expect(updated.blueprint.version).toBe(2);
+
+    const graphRes = await handleDemoRequest<JourneyGraphResponse>(
+      "GET",
+      `/v1/admin/blueprints/${created.blueprint.id}/graph`,
+    );
+    expect(graphRes.graph.journeyId).toBe("demo-trial-drip");
+    expect(graphRes.graph.nodes).toHaveLength(4);
+
+    const promoted = await handleDemoRequest<{
+      blueprint: SerializedBlueprint;
+    }>(
+      "POST",
+      `/v1/admin/blueprints/${created.blueprint.id}/promote`,
+      undefined,
+      { journeyId: "demo-trial-drip" },
+    );
+    expect(promoted.blueprint.status).toBe("disabled");
+    expect(promoted.blueprint.promotedToJourneyId).toBe("demo-trial-drip");
   });
 });
