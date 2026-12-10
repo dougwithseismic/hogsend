@@ -4,6 +4,13 @@ All user-visible changes to Hogsend, newest first.
 
 ## 2026-12-10
 
+### No-Deploy Email Templates, Dynamic Segments, Campaign Composer & Journey Builder (PRDs 21 & 22) · New
+- Author, preview, and test-send DB-backed email templates right from Studio (`/templates`) with safe `{{variable}}` interpolation, or override any code-authored template in-place with one-click revert back to code (`Code` / `Studio` / `Studio Override` badges).
+- Build dynamic audience segments (`/buckets`) using the visual `ConditionBuilder` with live estimated contact counts and member previews, alongside code-defined buckets.
+- Compose and send or schedule campaigns from Studio (`/campaigns`) with live template previews and audience picking across lists and buckets (`POST /v1/admin/campaigns`).
+- Build and edit lifecycle journey blueprints visually (`/journeys/blueprints/new`) with a structured step editor, live React Flow graph preview, real-time validation (`/v1/admin/blueprints/validate`), and publish/disable/promote-to-code controls.
+- Try it: Studio → Templates, Buckets & Segments, Campaigns, Journeys → New blueprint, or the live interactive demo at `https://hogsend.com/demo`.
+
 ### Interactive Contacts, Groups & Ops Workbench in Studio (PRDs 20 & 23) · New
 - Create, edit, merge, and delete contacts right from Studio, including custom JSON properties and identity conflict previews.
 - Create, edit, and delete Groups (`company`, `workspace`, `team`, etc.) and add or remove contact members with roles directly in Studio, backed by new `/v1/admin/groups` write APIs.
