@@ -12,6 +12,7 @@ import { CampaignDetailView } from "@/views/campaign-detail-view";
 import { CampaignsView } from "@/views/campaigns-view";
 import { ContactsView } from "@/views/contacts-view";
 import { DealsView } from "@/views/deals-view";
+import { DeliverabilityView } from "@/views/deliverability-view";
 import { EventsView } from "@/views/events-view";
 import { FlagEditorView } from "@/views/flags/flag-editor-view";
 import { FlagsView } from "@/views/flags-view";
@@ -67,6 +68,12 @@ const sendsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sends",
   component: SendsView,
+});
+
+const deliverabilityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/deliverability",
+  component: DeliverabilityView,
 });
 
 const templatesRoute = createRoute({
@@ -280,6 +287,7 @@ const routeTree = rootRoute.addChildren([
   impactRoute,
   eventsRoute,
   sendsRoute,
+  deliverabilityRoute,
   templatesRoute,
   linksRoute,
   qrCodesRoute,

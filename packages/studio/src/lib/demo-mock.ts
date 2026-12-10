@@ -15,6 +15,7 @@ import type {
   CampaignStats,
   Contact,
   ContactActivity,
+  ContactImportJob,
   ContactPreferences,
   ConversionRow,
   ConversionsStats,
@@ -26,6 +27,10 @@ import type {
   DealsStats,
   DealsTimeseries,
   DefinedListMeta,
+  DeliverabilityDailyPoint,
+  DeliverabilityReport,
+  DeliverabilitySummary,
+  DeliverabilityTemplateRow,
   EmailDetail,
   EmailSend,
   EngineDomainStatus,
@@ -108,6 +113,7 @@ type DemoState = {
   streams: StreamOverviewItem[];
   studioTemplates: Map<string, TemplateDetail>;
   segments: StudioSegment[];
+  contactImportJobs: Map<string, ContactImportJob>;
   fxBase: string | null;
 };
 
@@ -1199,6 +1205,7 @@ function createInitialState(): DemoState {
     streams,
     studioTemplates: new Map(),
     segments,
+    contactImportJobs: new Map(),
     fxBase: "USD",
   };
 }
@@ -2013,6 +2020,140 @@ export async function handleDemoRequest<T>(
       unsubscribeRate: 0.0031,
     };
     return overview as T;
+  }
+
+  // Deliverability metrics (Gmail/Yahoo bulk-sender thresholds)
+  if (clean === "/v1/admin/metrics/deliverability") {
+    const rawDays = Number(query?.days ?? 30);
+    const windowDays = Number.isFinite(rawDays)
+      ? Math.min(90, Math.max(1, Math.trunc(rawDays)))
+      : 30;
+    const round6 = (num: number, denom: number) =>
+      denom > 0 ? Math.round((num / denom) * 1_000_000) / 1_000_000 : 0;
+
+    // Deterministic 90-day daily pool (~1,620 sends/day, ~0.40% bounce, ~0.04% complaint)
+    const buildDaily = (nDays: number): DeliverabilityDailyPoint[] => {
+      const points: DeliverabilityDailyPoint[] = [];
+      for (let offset = nDays - 1; offset >= 0; offset--) {
+        const seed = (offset * 17 + 11) % 13;
+        const sent = 1480 + seed * 24;
+        const bounced = 5 + (seed % 4); // ~0.40%
+        const complained = offset % 3 === 1 ? 1 : 0; // ~0.02%–0.06% avg ~0.04%
+        const delivered = sent - bounced;
+        points.push({
+          date: dayIso(offset),
+          sent,
+          delivered,
+          bounced,
+          complained,
+          bounceRate: round6(bounced, sent),
+          complaintRate: round6(complained, sent),
+        });
+      }
+      return points;
+    };
+
+    const daily = buildDaily(windowDays);
+    const daily7d = buildDaily(7);
+
+    const summarize = (
+      pts: DeliverabilityDailyPoint[],
+      unsubCount: number,
+    ): DeliverabilitySummary => {
+      const sent = pts.reduce((a, p) => a + p.sent, 0);
+      const delivered = pts.reduce((a, p) => a + p.delivered, 0);
+      const bounced = pts.reduce((a, p) => a + p.bounced, 0);
+      const complained = pts.reduce((a, p) => a + p.complained, 0);
+      const bounceRate = round6(bounced, sent);
+      const complaintRate = round6(complained, sent);
+      const deliveryRate = round6(delivered, sent);
+      return {
+        sent,
+        delivered,
+        bounced,
+        complained,
+        unsubscribed: unsubCount,
+        suppressed: state.suppressions.length,
+        deliveryRate,
+        bounceRate,
+        complaintRate,
+        status: "healthy",
+        bounceStatus: "healthy",
+        complaintStatus: "healthy",
+      };
+    };
+
+    const scale = windowDays / 30;
+    const rawTemplates: Array<{
+      templateKey: string;
+      sent30: number;
+      bounced30: number;
+      complained30: number;
+    }> = [
+      {
+        templateKey: "marketing-product-update",
+        sent30: 14200,
+        bounced30: 78,
+        complained30: 9,
+      },
+      {
+        templateKey: "trial-upgrade-nudge",
+        sent30: 11850,
+        bounced30: 52,
+        complained30: 5,
+      },
+      {
+        templateKey: "activation-quickstart",
+        sent30: 10940,
+        bounced30: 36,
+        complained30: 3,
+      },
+      {
+        templateKey: "team-invite-reminder",
+        sent30: 6810,
+        bounced30: 20,
+        complained30: 1,
+      },
+      {
+        templateKey: "billing-receipt",
+        sent30: 4820,
+        bounced30: 9,
+        complained30: 0,
+      },
+    ];
+
+    const templates: DeliverabilityTemplateRow[] = rawTemplates.map((t) => {
+      const sent = Math.max(10, Math.round(t.sent30 * scale));
+      const bounced = Math.round(t.bounced30 * scale);
+      const complained = Math.round(t.complained30 * scale);
+      const delivered = Math.max(0, sent - bounced);
+      return {
+        templateKey: t.templateKey,
+        sent,
+        delivered,
+        bounced,
+        complained,
+        bounceRate: round6(bounced, sent),
+        complaintRate: round6(complained, sent),
+        status: "healthy",
+      };
+    });
+
+    const report: DeliverabilityReport = {
+      windowDays,
+      summary: summarize(daily, Math.max(4, Math.round(42 * scale))),
+      rolling7d: summarize(daily7d, 11),
+      thresholds: {
+        complaintTarget: 0.001,
+        complaintCeiling: 0.003,
+        bounceWarning: 0.02,
+        bounceCritical: 0.05,
+        minSampleSize: 10,
+      },
+      daily,
+      templates,
+    };
+    return report as T;
   }
 
   // Readiness
@@ -3171,6 +3312,203 @@ export async function handleDemoRequest<T>(
       limit: Number(query?.limit ?? 50),
       offset: 0,
     } as T;
+  }
+
+  // Contacts bulk import
+  if (clean === "/v1/admin/contacts/import" && m === "POST") {
+    const b = (body ?? {}) as {
+      format?: "csv" | "json";
+      data?: string;
+      fileName?: string;
+    };
+    const rawData = typeof b.data === "string" ? b.data.trim() : "";
+    const nowIso = new Date().toISOString();
+    const jobId = `imp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+    type ParsedContactRow = {
+      email?: string;
+      externalId?: string;
+      properties?: Record<string, unknown>;
+    };
+
+    const splitCsv = (line: string): string[] => {
+      const cells: string[] = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === "," && !inQuotes) {
+          cells.push(cur.trim());
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    };
+
+    let rows: ParsedContactRow[] = [];
+    let parseError: string | null = null;
+
+    if (b.format === "json") {
+      try {
+        const parsed = JSON.parse(rawData);
+        if (!Array.isArray(parsed)) {
+          parseError = "JSON payload must be an array";
+        } else {
+          rows = parsed.map((item: Record<string, unknown>) => {
+            const { email, externalId, phone, properties, ...rest } =
+              item && typeof item === "object" ? item : {};
+            const mergedProps: Record<string, unknown> = {
+              ...(properties && typeof properties === "object"
+                ? (properties as Record<string, unknown>)
+                : {}),
+              ...rest,
+              ...(typeof phone === "string" && phone.trim()
+                ? { phone: phone.trim() }
+                : {}),
+            };
+            return {
+              email:
+                typeof email === "string" && email.trim()
+                  ? email.trim().toLowerCase()
+                  : undefined,
+              externalId:
+                typeof externalId === "string" && externalId.trim()
+                  ? externalId.trim()
+                  : undefined,
+              properties:
+                Object.keys(mergedProps).length > 0 ? mergedProps : undefined,
+            };
+          });
+        }
+      } catch (err) {
+        parseError = `Parse error: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    } else {
+      const lines = rawData
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length === 0) {
+        parseError = "CSV is empty";
+      } else {
+        const headers = splitCsv(lines[0] ?? "");
+        if (!headers.includes("email") && !headers.includes("externalId")) {
+          parseError = "CSV must have an externalId or email column";
+        } else {
+          rows = lines.slice(1).map((line) => {
+            const cols = splitCsv(line);
+            const record: Record<string, string> = {};
+            headers.forEach((h, idx) => {
+              const val = cols[idx];
+              if (h && val !== undefined && val !== "") {
+                record[h] = val;
+              }
+            });
+            const { email, externalId, ...rest } = record;
+            return {
+              email: email ? email.toLowerCase() : undefined,
+              externalId: externalId || undefined,
+              properties: Object.keys(rest).length > 0 ? rest : undefined,
+            };
+          });
+        }
+      }
+    }
+
+    if (parseError) {
+      const failedJob: ContactImportJob = {
+        id: jobId,
+        status: "failed",
+        totalRows: 0,
+        processedRows: 0,
+        failedRows: 0,
+        errors: [{ row: 0, error: parseError }],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      state.contactImportJobs.set(jobId, failedJob);
+      return { jobId, status: "failed" } as T;
+    }
+
+    let processedRows = 0;
+    let failedRows = 0;
+    const errors: Array<{ row: number; error: string }> = [];
+
+    rows.forEach((row, idx) => {
+      if (!row.email && !row.externalId) {
+        failedRows++;
+        errors.push({
+          row: idx,
+          error: "Row has neither externalId nor email",
+        });
+        return;
+      }
+      const existing = state.contacts.find(
+        (c) =>
+          (row.externalId && c.externalId === row.externalId) ||
+          (row.email && c.email?.toLowerCase() === row.email),
+      );
+      if (existing) {
+        if (row.email && !existing.email) existing.email = row.email;
+        if (row.externalId && !existing.externalId) {
+          existing.externalId = row.externalId;
+        }
+        if (row.properties) {
+          existing.properties = { ...existing.properties, ...row.properties };
+        }
+        existing.lastSeenAt = nowIso;
+        existing.updatedAt = nowIso;
+      } else {
+        state.contacts.unshift({
+          id: `cnt_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+          externalId: row.externalId ?? null,
+          email: row.email ?? null,
+          properties: row.properties ?? {},
+          firstSeenAt: nowIso,
+          lastSeenAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+      processedRows++;
+    });
+
+    const status =
+      rows.length > 0 && failedRows === rows.length ? "failed" : "completed";
+    const job: ContactImportJob = {
+      id: jobId,
+      status,
+      totalRows: rows.length,
+      processedRows,
+      failedRows,
+      errors: errors.length > 0 ? errors : null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    state.contactImportJobs.set(jobId, job);
+    return { jobId, status } as T;
+  }
+
+  const contactImportJobMatch = clean.match(
+    /^\/v1\/admin\/contacts\/import\/([^/]+)$/,
+  );
+  if (contactImportJobMatch && m === "GET") {
+    const jobId = decodeURIComponent(contactImportJobMatch[1] ?? "");
+    const job = state.contactImportJobs.get(jobId);
+    if (!job) {
+      throw Object.assign(new Error("Import job not found"), { status: 404 });
+    }
+    return job as T;
   }
   const contactPrefsMatch = clean.match(
     /^\/v1\/admin\/contacts\/([^/]+)\/preferences$/,

@@ -4,6 +4,13 @@ All user-visible changes to Hogsend, newest first.
 
 ## 2026-12-10
 
+### Deliverability Panel (Gmail/Yahoo Thresholds), CSV Contact Import & Mobile Ops Polish (PRD 17) · New
+- Added a dedicated **Deliverability** panel in Studio (`/deliverability`) powered by `GET /v1/admin/metrics/deliverability` tracking bounce and spam-complaint rates against Gmail/Yahoo bulk-sender thresholds (`<0.10%` target / `0.30%` complaint ceiling; `<2.0%` warning / `5.0%` bounce ceiling), 7d/30d daily trends, and per-template risk breakdowns.
+- `check-alerts` now automatically surfaces Gmail/Yahoo bulk-sender threshold warnings and critical alerts via `surfaceDeliverabilityAlerts`, even before custom alert rules are configured.
+- Added **CSV & JSON Contact Import** directly in Studio (`Contacts → Import CSV`) with file upload/paste, live row preview, and background import job status polling.
+- Upgraded `/webhooks` and `/alerts` to stacked mobile cards on narrow screens (`<768px`) so status toggles, test fire, secret rotation, edit, and delete controls are reachable without horizontal table scrolling.
+- Try it: Studio → Deliverability (`/deliverability`), Contacts → Import CSV, or https://hogsend.com/demo/deliverability.
+
 ### Lock-free warm identity resolve, concurrent ingest hooks & shared-browser protection (PRDs 12 & 14) · Improved
 - Cut warm-ingest database work from 10 to ≤7 statements (65% down from 17) by adding a lock-free alias-first warm resolve fast path with optimistic concurrency fallback — eliminating `BEGIN`, `pg_advisory_xact_lock`, and `COMMIT` on returning traffic.
 - Run independent post-store ingest hooks (blueprints, referrals/conversions, funnels, and buckets) concurrently via `Promise.allSettled` while preserving per-hook error isolation.

@@ -375,127 +375,230 @@ export function WebhooksView() {
           }
         />
       ) : (
-        <div className="rounded-lg border bg-white/[0.015]">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Endpoint</TableHead>
-                <TableHead>Kind</TableHead>
-                <TableHead>Events</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Last delivery</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {endpoints.map((ep) => {
-                const isEnabled = ep.status === "enabled";
-                const isSigned = ep.kind === "webhook";
-                return (
-                  <TableRow key={ep.id}>
-                    <TableCell className="max-w-xs sm:max-w-md">
-                      <div className="space-y-0.5">
-                        <div className="truncate font-mono text-xs font-medium text-white">
-                          {ep.url}
+        <>
+          {/* Desktop table */}
+          <div className="hidden rounded-lg border bg-white/[0.015] md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Endpoint</TableHead>
+                  <TableHead>Kind</TableHead>
+                  <TableHead>Events</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Last delivery</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {endpoints.map((ep) => {
+                  const isEnabled = ep.status === "enabled";
+                  const isSigned = ep.kind === "webhook";
+                  return (
+                    <TableRow key={ep.id}>
+                      <TableCell className="max-w-xs sm:max-w-md">
+                        <div className="space-y-0.5">
+                          <div className="truncate font-mono text-xs font-medium text-white">
+                            {ep.url}
+                          </div>
+                          {ep.description ? (
+                            <div className="truncate text-xs text-white/55">
+                              {ep.description}
+                            </div>
+                          ) : null}
+                          {ep.secretPrefix ? (
+                            <div className="font-mono text-[11px] text-white/40">
+                              {ep.secretPrefix}…
+                            </div>
+                          ) : null}
                         </div>
-                        {ep.description ? (
-                          <div className="truncate text-xs text-white/55">
-                            {ep.description}
-                          </div>
-                        ) : null}
-                        {ep.secretPrefix ? (
-                          <div className="font-mono text-[11px] text-white/40">
-                            {ep.secretPrefix}…
-                          </div>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary">{ep.kind}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="outline"
-                        title={ep.eventTypes.join(", ")}
-                        className="whitespace-nowrap"
-                      >
-                        {ep.eventTypes.length}{" "}
-                        {ep.eventTypes.length === 1 ? "event" : "events"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Switch
-                          checked={isEnabled}
-                          disabled={togglingId === ep.id}
-                          aria-label={`Toggle ${ep.url}`}
-                          onCheckedChange={(next) =>
-                            toggleMutation.mutate({
-                              id: ep.id,
-                              disabled: !next,
-                            })
-                          }
-                        />
-                        <span className="text-xs text-white/60">
-                          {isEnabled ? "Enabled" : "Disabled"}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell
-                      className="whitespace-nowrap text-xs text-white/60"
-                      title={formatDateTime(ep.lastDeliveryAt)}
-                    >
-                      {formatRelative(ep.lastDeliveryAt)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        <Button
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="secondary">{ep.kind}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
                           variant="outline"
-                          size="sm"
-                          disabled={testingId === ep.id}
-                          onClick={() => testMutation.mutate(ep)}
-                          aria-label={`Send test event to ${ep.url}`}
+                          title={ep.eventTypes.join(", ")}
+                          className="whitespace-nowrap"
                         >
-                          <Send className="h-3.5 w-3.5" />
-                          {testingId === ep.id ? "Sending…" : "Test"}
-                        </Button>
-                        {isSigned ? (
+                          {ep.eventTypes.length}{" "}
+                          {ep.eventTypes.length === 1 ? "event" : "events"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={isEnabled}
+                            disabled={togglingId === ep.id}
+                            aria-label={`Toggle ${ep.url}`}
+                            onCheckedChange={(next) =>
+                              toggleMutation.mutate({
+                                id: ep.id,
+                                disabled: !next,
+                              })
+                            }
+                          />
+                          <span className="text-xs text-white/60">
+                            {isEnabled ? "Enabled" : "Disabled"}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell
+                        className="whitespace-nowrap text-xs text-white/60"
+                        title={formatDateTime(ep.lastDeliveryAt)}
+                      >
+                        {formatRelative(ep.lastDeliveryAt)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setRotateTarget(ep)}
-                            aria-label={`Rotate signing secret for ${ep.url}`}
+                            disabled={testingId === ep.id}
+                            onClick={() => testMutation.mutate(ep)}
+                            aria-label={`Send test event to ${ep.url}`}
                           >
-                            <KeyRound className="h-3.5 w-3.5" />
-                            Rotate secret
+                            <Send className="h-3.5 w-3.5" />
+                            {testingId === ep.id ? "Sending…" : "Test"}
                           </Button>
-                        ) : null}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => openEditDrawer(ep)}
-                          aria-label={`Edit ${ep.url}`}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          Edit
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setDeleteTarget(ep)}
-                          aria-label={`Delete ${ep.url}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-accent" />
-                          Delete
-                        </Button>
+                          {isSigned ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setRotateTarget(ep)}
+                              aria-label={`Rotate signing secret for ${ep.url}`}
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                              Rotate secret
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openEditDrawer(ep)}
+                            aria-label={`Edit ${ep.url}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setDeleteTarget(ep)}
+                            aria-label={`Delete ${ep.url}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-accent" />
+                            Delete
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+
+          {/* Mobile stacked cards */}
+          <div className="space-y-3 md:hidden">
+            {endpoints.map((ep) => {
+              const isEnabled = ep.status === "enabled";
+              const isSigned = ep.kind === "webhook";
+              return (
+                <div
+                  key={ep.id}
+                  className="space-y-3 rounded-lg border border-hairline-faint bg-white/[0.02] p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="break-all font-mono text-xs font-medium text-white">
+                        {ep.url}
                       </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                      {ep.description ? (
+                        <div className="text-xs text-white/55">
+                          {ep.description}
+                        </div>
+                      ) : null}
+                      {ep.secretPrefix ? (
+                        <div className="font-mono text-[11px] text-white/40">
+                          {ep.secretPrefix}…
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Switch
+                        checked={isEnabled}
+                        disabled={togglingId === ep.id}
+                        aria-label={`Toggle ${ep.url}`}
+                        onCheckedChange={(next) =>
+                          toggleMutation.mutate({
+                            id: ep.id,
+                            disabled: !next,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-white/60">
+                    <Badge variant="secondary">{ep.kind}</Badge>
+                    <Badge variant="outline" title={ep.eventTypes.join(", ")}>
+                      {ep.eventTypes.length}{" "}
+                      {ep.eventTypes.length === 1 ? "event" : "events"}
+                    </Badge>
+                    <span>{isEnabled ? "Enabled" : "Disabled"}</span>
+                    <span className="text-white/40">·</span>
+                    <span title={formatDateTime(ep.lastDeliveryAt)}>
+                      Last: {formatRelative(ep.lastDeliveryAt)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={testingId === ep.id}
+                      onClick={() => testMutation.mutate(ep)}
+                      aria-label={`Send test event to ${ep.url}`}
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      {testingId === ep.id ? "Sending…" : "Test"}
+                    </Button>
+                    {isSigned ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setRotateTarget(ep)}
+                        aria-label={`Rotate signing secret for ${ep.url}`}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Rotate secret
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openEditDrawer(ep)}
+                      aria-label={`Edit ${ep.url}`}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Edit
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDeleteTarget(ep)}
+                      aria-label={`Delete ${ep.url}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-accent" />
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {/* Create / Edit drawer */}

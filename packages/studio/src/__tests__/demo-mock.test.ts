@@ -10,8 +10,11 @@ import type {
   BucketListItem,
   Campaign,
   Contact,
+  ContactImportJob,
+  ContactImportResponse,
   CreateCampaignResponse,
   CreatedWebhookEndpoint,
+  DeliverabilityReport,
   EmailDetail,
   EventListItem,
   Flag,
@@ -814,5 +817,100 @@ describe("Forgeline static demo mock adapter", () => {
     );
     expect(promoted.blueprint.status).toBe("disabled");
     expect(promoted.blueprint.promotedToJourneyId).toBe("demo-trial-drip");
+  });
+
+  it("returns realistic 30d and 7d deliverability metrics with Gmail/Yahoo thresholds", async () => {
+    const report30 = await handleDemoRequest<DeliverabilityReport>(
+      "GET",
+      "/v1/admin/metrics/deliverability",
+      { days: 30 },
+    );
+    expect(report30.windowDays).toBe(30);
+    expect(report30.summary.status).toBe("healthy");
+    expect(report30.summary.bounceRate).toBeLessThan(0.02);
+    expect(report30.summary.complaintRate).toBeLessThan(0.001);
+    expect(report30.thresholds).toEqual({
+      complaintTarget: 0.001,
+      complaintCeiling: 0.003,
+      bounceWarning: 0.02,
+      bounceCritical: 0.05,
+      minSampleSize: 10,
+    });
+    expect(report30.daily).toHaveLength(30);
+    expect(report30.templates.length).toBeGreaterThanOrEqual(4);
+
+    const report7 = await handleDemoRequest<DeliverabilityReport>(
+      "GET",
+      "/v1/admin/metrics/deliverability",
+      { days: 7 },
+    );
+    expect(report7.windowDays).toBe(7);
+    expect(report7.daily).toHaveLength(7);
+  });
+
+  it("supports stateful CSV and JSON contact bulk imports and job status polling", async () => {
+    const csvRes = await handleDemoRequest<ContactImportResponse>(
+      "POST",
+      "/v1/admin/contacts/import",
+      undefined,
+      {
+        format: "csv",
+        data: "email,externalId,plan,company\ncsv-ada@example.com,usr_csv_ada,pro,Analytical Engines\ncsv-grace@example.com,usr_csv_grace,enterprise,Compiler Labs",
+        fileName: "contacts.csv",
+      },
+    );
+    expect(csvRes.jobId).toBeTruthy();
+
+    const csvJob = await handleDemoRequest<ContactImportJob>(
+      "GET",
+      `/v1/admin/contacts/import/${csvRes.jobId}`,
+    );
+    expect(csvJob.status).toBe("completed");
+    expect(csvJob.totalRows).toBe(2);
+    expect(csvJob.processedRows).toBe(2);
+    expect(csvJob.failedRows).toBe(0);
+
+    const jsonRes = await handleDemoRequest<ContactImportResponse>(
+      "POST",
+      "/v1/admin/contacts/import",
+      undefined,
+      {
+        format: "json",
+        data: JSON.stringify([
+          {
+            email: "json-alan@example.com",
+            externalId: "usr_json_alan",
+            properties: { plan: "scale" },
+          },
+          {
+            email: "csv-ada@example.com",
+            properties: { tier: "vip" },
+          },
+        ]),
+      },
+    );
+    const jsonJob = await handleDemoRequest<ContactImportJob>(
+      "GET",
+      `/v1/admin/contacts/import/${jsonRes.jobId}`,
+    );
+    expect(jsonJob.status).toBe("completed");
+    expect(jsonJob.processedRows).toBe(2);
+
+    const contactsList = await handleDemoRequest<{ contacts: Contact[] }>(
+      "GET",
+      "/v1/admin/contacts",
+    );
+    const ada = contactsList.contacts.find(
+      (c) => c.email === "csv-ada@example.com",
+    );
+    expect(ada?.externalId).toBe("usr_csv_ada");
+    expect(ada?.properties).toMatchObject({
+      plan: "pro",
+      company: "Analytical Engines",
+      tier: "vip",
+    });
+    expect(
+      contactsList.contacts.some((c) => c.email === "json-alan@example.com"),
+    ).toBe(true);
   });
 });

@@ -19,6 +19,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { AppEnv } from "../../app.js";
+import { getDeliverabilityReport } from "../../lib/deliverability.js";
 import { rate, TRUNC_SQL } from "../../lib/metrics-sql.js";
 import { errorSchema } from "../../lib/schemas.js";
 
@@ -291,6 +292,85 @@ const bucketTrendRoute = createRoute({
         "application/json": { schema: errorSchema },
       },
       description: "Bucket not found",
+    },
+  },
+});
+
+const deliverabilityStatusSchema = z.enum([
+  "healthy",
+  "warning",
+  "critical",
+  "insufficient_volume",
+]);
+
+const deliverabilitySummarySchema = z.object({
+  sent: z.number(),
+  delivered: z.number(),
+  bounced: z.number(),
+  complained: z.number(),
+  unsubscribed: z.number(),
+  suppressed: z.number(),
+  deliveryRate: z.number(),
+  bounceRate: z.number(),
+  complaintRate: z.number(),
+  status: deliverabilityStatusSchema,
+  bounceStatus: deliverabilityStatusSchema,
+  complaintStatus: deliverabilityStatusSchema,
+});
+
+const deliverabilityReportRoute = createRoute({
+  method: "get",
+  path: "/deliverability",
+  tags: ["Admin — Metrics"],
+  summary: "Gmail/Yahoo bulk-sender deliverability health report",
+  request: {
+    query: z.object({
+      days: z.coerce.number().int().min(1).max(90).default(30),
+    }),
+  },
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            windowDays: z.number(),
+            summary: deliverabilitySummarySchema,
+            rolling7d: deliverabilitySummarySchema,
+            thresholds: z.object({
+              complaintTarget: z.number(),
+              complaintCeiling: z.number(),
+              bounceWarning: z.number(),
+              bounceCritical: z.number(),
+              minSampleSize: z.number(),
+            }),
+            daily: z.array(
+              z.object({
+                date: z.string(),
+                sent: z.number(),
+                delivered: z.number(),
+                bounced: z.number(),
+                complained: z.number(),
+                bounceRate: z.number(),
+                complaintRate: z.number(),
+              }),
+            ),
+            templates: z.array(
+              z.object({
+                templateKey: z.string(),
+                sent: z.number(),
+                delivered: z.number(),
+                bounced: z.number(),
+                complained: z.number(),
+                bounceRate: z.number(),
+                complaintRate: z.number(),
+                status: deliverabilityStatusSchema,
+              }),
+            ),
+          }),
+        },
+      },
+      description:
+        "Deliverability report with Gmail/Yahoo thresholds, daily series, and per-template risk breakdown",
     },
   },
 });
@@ -839,4 +919,10 @@ export const metricsRouter = new OpenAPIHono<AppEnv>()
       .sort((a, b) => a.date.localeCompare(b.date));
 
     return c.json({ bucketId: id, size, points }, 200);
+  })
+  .openapi(deliverabilityReportRoute, async (c) => {
+    const { db } = c.get("container");
+    const { days } = c.req.valid("query");
+    const report = await getDeliverabilityReport({ db, days });
+    return c.json(report, 200);
   });
