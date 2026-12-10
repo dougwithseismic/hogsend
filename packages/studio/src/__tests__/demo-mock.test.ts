@@ -22,9 +22,13 @@ import type {
   PortfolioOverview,
   RotatedApiKey,
   RotatedWebhookSecret,
+  SegmentMembersResponse,
   StreamItem,
+  StudioSegment,
   Suppression,
   SuppressionImportResponse,
+  TemplateCatalogEntry,
+  TemplateDetail,
   TemplatePreview,
   WebhookEndpoint,
 } from "../lib/admin-api";
@@ -519,5 +523,124 @@ describe("Forgeline static demo mock adapter", () => {
     );
     const oldEntry = list.keys.find((k) => k.id === created.id);
     expect(oldEntry?.expiresAt).toBe(rotated.rotatedFrom.expiresAt);
+  });
+
+  it("supports Studio template CRUD, code template override + revert, and safe preview interpolation", async () => {
+    const created = await handleDemoRequest<{ template: TemplateDetail }>(
+      "POST",
+      "/v1/admin/templates",
+      undefined,
+      {
+        key: "studio-release-notes",
+        name: "Studio Release Notes",
+        subject: "Release notes for {{name}}",
+        category: "product",
+        bodyHtml: "<p>Hello {{name}}!</p>",
+        exampleProps: { name: "Ada <Lead>" },
+      },
+    );
+    expect(created.template.source).toBe("studio");
+
+    const preview = await handleDemoRequest<TemplatePreview>(
+      "GET",
+      "/v1/admin/templates/studio-release-notes/preview",
+    );
+    expect(preview.subject).toBe("Release notes for Ada <Lead>");
+    expect(preview.html).toContain("Hello Ada &lt;Lead&gt;!");
+    expect(preview.text).toContain("Hello Ada");
+
+    // Override an existing code template and then revert it
+    const override = await handleDemoRequest<{ template: TemplateDetail }>(
+      "POST",
+      "/v1/admin/templates",
+      undefined,
+      {
+        key: "activation-quickstart",
+        name: "Activation Quickstart Override",
+        subject: "Custom quickstart for {{name}}",
+        category: "onboarding",
+        bodyHtml: "<p>Overridden copy</p>",
+      },
+    );
+    expect(override.template.source).toBe("override");
+
+    const catalogWithOverride = await handleDemoRequest<{
+      templates: TemplateCatalogEntry[];
+    }>("GET", "/v1/admin/templates");
+    expect(
+      catalogWithOverride.templates.find(
+        (t) => t.key === "activation-quickstart",
+      )?.source,
+    ).toBe("override");
+
+    const reverted = await handleDemoRequest<{
+      deleted: boolean;
+      revertedToCode: boolean;
+    }>("DELETE", "/v1/admin/templates/activation-quickstart");
+    expect(reverted.deleted).toBe(true);
+    expect(reverted.revertedToCode).toBe(true);
+
+    // Clean up studio-only template
+    const deleted = await handleDemoRequest<{
+      deleted: boolean;
+      revertedToCode: boolean;
+    }>("DELETE", "/v1/admin/templates/studio-release-notes");
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.revertedToCode).toBe(false);
+  });
+
+  it("supports Studio dynamic segments CRUD and live member preview", async () => {
+    const initial = await handleDemoRequest<{ segments: StudioSegment[] }>(
+      "GET",
+      "/v1/admin/segments",
+    );
+    expect(initial.segments.length).toBeGreaterThanOrEqual(2);
+
+    const created = await handleDemoRequest<{ segment: StudioSegment }>(
+      "POST",
+      "/v1/admin/segments",
+      undefined,
+      {
+        id: "demo-pro-segment",
+        name: "Demo Pro Segment",
+        description: "Contacts on the pro plan",
+        enabled: true,
+        targeting: {
+          type: "composite",
+          operator: "and",
+          conditions: [
+            {
+              type: "property",
+              property: "plan",
+              operator: "eq",
+              value: "pro",
+            },
+          ],
+        },
+      },
+    );
+    expect(created.segment.id).toBe("demo-pro-segment");
+
+    const members = await handleDemoRequest<SegmentMembersResponse>(
+      "GET",
+      "/v1/admin/segments/demo-pro-segment/members",
+    );
+    expect(members.segmentId).toBe("demo-pro-segment");
+    expect(members.total).toBeGreaterThan(0);
+    expect(members.members[0]?.properties.plan).toBe("pro");
+
+    const updated = await handleDemoRequest<{ segment: StudioSegment }>(
+      "PATCH",
+      "/v1/admin/segments/demo-pro-segment",
+      undefined,
+      { enabled: false },
+    );
+    expect(updated.segment.enabled).toBe(false);
+
+    const removed = await handleDemoRequest<{ deleted: boolean; id: string }>(
+      "DELETE",
+      "/v1/admin/segments/demo-pro-segment",
+    );
+    expect(removed.deleted).toBe(true);
   });
 });

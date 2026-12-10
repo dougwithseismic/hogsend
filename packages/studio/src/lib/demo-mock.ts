@@ -26,6 +26,8 @@ import type {
   EngineDomainStatus,
   EventListItem,
   Flag,
+  FlagTargeting,
+  FlagTargetingCondition,
   FxSettingState,
   ImpactOverview,
   Integration,
@@ -43,14 +45,17 @@ import type {
   Readiness,
   ReferralBeneficiary,
   ReferralOverview,
+  SegmentMembersResponse,
   SourceEntry,
   StreamItem,
   StreamKind,
   StreamOverviewItem,
+  StudioSegment,
   Suppression,
   TargetingCatalog,
   TargetingEventName,
   TemplateCatalogEntry,
+  TemplateDetail,
   TemplatePreview,
   TemplateReport,
   TimelineEntry,
@@ -92,6 +97,8 @@ type DemoState = {
   deals: Deal[];
   groups: AdminGroupDetail[];
   streams: StreamOverviewItem[];
+  studioTemplates: Map<string, TemplateDetail>;
+  segments: StudioSegment[];
   fxBase: string | null;
 };
 
@@ -1069,6 +1076,52 @@ function createInitialState(): DemoState {
     },
   ];
 
+  const segments: StudioSegment[] = [
+    {
+      id: "pro-power-builders",
+      name: "Pro power builders",
+      description: "Pro-plan contacts with 5+ connected repositories.",
+      enabled: true,
+      targeting: {
+        type: "composite",
+        operator: "and",
+        conditions: [
+          { type: "property", property: "plan", operator: "eq", value: "pro" },
+          {
+            type: "property",
+            property: "reposConnected",
+            operator: "gte",
+            value: 5,
+          },
+        ],
+      },
+      archivedAt: null,
+      createdAt: isoAgo(60 * 24 * 12),
+      updatedAt: isoAgo(60 * 6),
+    },
+    {
+      id: "nps-promoters",
+      name: "NPS promoters (9–10)",
+      description: "Highly satisfied workspaces ready for case-study outreach.",
+      enabled: true,
+      targeting: {
+        type: "composite",
+        operator: "and",
+        conditions: [
+          {
+            type: "property",
+            property: "npsScore",
+            operator: "gte",
+            value: 9,
+          },
+        ],
+      },
+      archivedAt: null,
+      createdAt: isoAgo(60 * 24 * 7),
+      updatedAt: isoAgo(60 * 2),
+    },
+  ];
+
   return {
     journeys,
     buckets,
@@ -1088,6 +1141,8 @@ function createInitialState(): DemoState {
     deals,
     groups,
     streams,
+    studioTemplates: new Map(),
+    segments,
     fxBase: "USD",
   };
 }
@@ -1173,7 +1228,95 @@ function buildTemplatePreview(key: string): TemplatePreview {
     preview: "Rendered from React Email in @hogsend/engine",
     html,
     text: `${entry.defaultSubject}\n\nOpen Forgeline workspace: https://forgeline.dev/app`,
+    source: "code",
   };
+}
+
+function demoInterpolate(
+  template: string,
+  props: Record<string, unknown>,
+  escapeHtml: boolean,
+): string {
+  const esc = (v: string) =>
+    v
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  return template.replace(
+    /\{\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}\}|\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g,
+    (_m, rawKey?: string, escKey?: string) => {
+      const path = rawKey ?? escKey ?? "";
+      let cur: unknown = props;
+      for (const seg of path.split(".")) {
+        if (cur && typeof cur === "object" && Object.hasOwn(cur, seg)) {
+          cur = (cur as Record<string, unknown>)[seg];
+        } else {
+          cur = undefined;
+          break;
+        }
+      }
+      if (cur === null || cur === undefined) return "";
+      const str = String(cur);
+      return escapeHtml && !rawKey ? esc(str) : str;
+    },
+  );
+}
+
+function demoHtmlToText(html: string): string {
+  return html
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function matchesDemoTargeting(
+  contact: Contact,
+  node: FlagTargeting | FlagTargetingCondition[],
+): boolean {
+  if (Array.isArray(node)) {
+    return node.every((c) => matchesDemoTargeting(contact, c));
+  }
+  if (node.type === "composite") {
+    if (node.conditions.length === 0) return true;
+    return node.operator === "and"
+      ? node.conditions.every((c) => matchesDemoTargeting(contact, c))
+      : node.conditions.some((c) => matchesDemoTargeting(contact, c));
+  }
+  if (node.type === "property") {
+    const val = contact.properties[node.property];
+    switch (node.operator) {
+      case "exists":
+        return val !== undefined && val !== null && val !== "";
+      case "not_exists":
+        return val === undefined || val === null || val === "";
+      case "eq":
+        return val === node.value || String(val) === String(node.value);
+      case "neq":
+        return val !== node.value && String(val) !== String(node.value);
+      case "gt":
+        return typeof val === "number" && val > Number(node.value);
+      case "gte":
+        return typeof val === "number" && val >= Number(node.value);
+      case "lt":
+        return typeof val === "number" && val < Number(node.value);
+      case "lte":
+        return typeof val === "number" && val <= Number(node.value);
+      case "contains":
+        return (
+          typeof val === "string" &&
+          val.toLowerCase().includes(String(node.value ?? "").toLowerCase())
+        );
+      default:
+        return true;
+    }
+  }
+  return true;
 }
 
 function buildJourneyGraph(journeyId: string): JourneyGraphResponse {
@@ -2313,20 +2456,167 @@ export async function handleDemoRequest<T>(
     };
     return detail as T;
   }
-  if (clean === "/v1/admin/templates") {
-    return { templates: TEMPLATE_CATALOG } as T;
+  if (clean === "/v1/admin/templates" && method === "GET") {
+    const seen = new Set<string>();
+    const templates: TemplateCatalogEntry[] = TEMPLATE_CATALOG.map((entry) => {
+      seen.add(entry.key);
+      const override = state.studioTemplates.get(entry.key);
+      if (override) {
+        return {
+          key: entry.key,
+          name: override.name,
+          defaultSubject: override.subject,
+          preheader: override.preheader,
+          category: override.category,
+          hasPreview: true,
+          source: "override",
+          updatedAt: override.updatedAt,
+        };
+      }
+      return {
+        ...entry,
+        name: entry.key,
+        preheader: null,
+        source: "code",
+        updatedAt: null,
+      };
+    });
+    for (const tpl of state.studioTemplates.values()) {
+      if (seen.has(tpl.key)) continue;
+      templates.push({
+        key: tpl.key,
+        name: tpl.name,
+        defaultSubject: tpl.subject,
+        preheader: tpl.preheader,
+        category: tpl.category,
+        hasPreview: true,
+        source: "studio",
+        updatedAt: tpl.updatedAt,
+      });
+    }
+    return { templates } as T;
+  }
+  if (clean === "/v1/admin/templates" && method === "POST") {
+    const b = (body ?? {}) as {
+      key: string;
+      name: string;
+      subject: string;
+      preheader?: string | null;
+      category?: string | null;
+      bodyHtml: string;
+      bodyText?: string | null;
+      exampleProps?: Record<string, unknown>;
+    };
+    const nowIso = new Date().toISOString();
+    const isCode = TEMPLATE_CATALOG.some((t) => t.key === b.key);
+    const created: TemplateDetail = {
+      id: `tpl_${Date.now()}`,
+      key: b.key,
+      name: b.name,
+      subject: b.subject,
+      preheader: b.preheader ?? null,
+      category: b.category ?? null,
+      bodyHtml: b.bodyHtml,
+      bodyText: b.bodyText ?? null,
+      exampleProps: b.exampleProps ?? {},
+      source: isCode ? "override" : "studio",
+      hasCodeDefault: isCode,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    state.studioTemplates.set(b.key, created);
+    return { template: created } as T;
   }
   const tplPreviewMatch = clean.match(
     /^\/v1\/admin\/templates\/([^/]+)\/preview$/,
   );
   if (tplPreviewMatch) {
-    return buildTemplatePreview(decodeURIComponent(tplPreviewMatch[1]!)) as T;
+    const key = decodeURIComponent(tplPreviewMatch[1] ?? "");
+    const studioTpl = state.studioTemplates.get(key);
+    if (studioTpl) {
+      const mergedProps: Record<string, unknown> = {
+        name: "Maya",
+        unsubscribeUrl: "https://example.com/unsubscribe?preview=1",
+        ...studioTpl.exampleProps,
+      };
+      const html = demoInterpolate(studioTpl.bodyHtml, mergedProps, true);
+      const text =
+        studioTpl.bodyText && studioTpl.bodyText.trim().length > 0
+          ? demoInterpolate(studioTpl.bodyText, mergedProps, false)
+          : demoHtmlToText(html);
+      const preview: TemplatePreview = {
+        key: studioTpl.key,
+        subject: demoInterpolate(studioTpl.subject, mergedProps, false),
+        category: studioTpl.category,
+        preview: studioTpl.preheader
+          ? demoInterpolate(studioTpl.preheader, mergedProps, false)
+          : null,
+        html,
+        text,
+        source: studioTpl.source,
+      };
+      return preview as T;
+    }
+    return buildTemplatePreview(key) as T;
   }
   const tplTestMatch = clean.match(
     /^\/v1\/admin\/templates\/([^/]+)\/send-test$/,
   );
   if (tplTestMatch) {
     return { status: "sent", emailSendId: `eml_test_${Date.now()}` } as T;
+  }
+  const tplDetailMatch = clean.match(/^\/v1\/admin\/templates\/([^/]+)$/);
+  if (tplDetailMatch) {
+    const key = decodeURIComponent(tplDetailMatch[1] ?? "");
+    const isCode = TEMPLATE_CATALOG.some((t) => t.key === key);
+    if (method === "GET") {
+      const studioTpl = state.studioTemplates.get(key);
+      if (studioTpl) {
+        return { template: studioTpl } as T;
+      }
+      const codePreview = buildTemplatePreview(key);
+      const detail: TemplateDetail = {
+        id: null,
+        key,
+        name: key,
+        subject: codePreview.subject,
+        preheader: codePreview.preview,
+        category: codePreview.category,
+        bodyHtml: codePreview.html,
+        bodyText: codePreview.text,
+        exampleProps: { name: "Maya" },
+        source: "code",
+        hasCodeDefault: isCode,
+        createdAt: null,
+        updatedAt: null,
+      };
+      return { template: detail } as T;
+    }
+    if (method === "PATCH") {
+      const existing = state.studioTemplates.get(key);
+      if (existing) {
+        const b = (body ?? {}) as Partial<TemplateDetail>;
+        const updated: TemplateDetail = {
+          ...existing,
+          ...(b.name !== undefined ? { name: b.name } : {}),
+          ...(b.subject !== undefined ? { subject: b.subject } : {}),
+          ...(b.preheader !== undefined ? { preheader: b.preheader } : {}),
+          ...(b.category !== undefined ? { category: b.category } : {}),
+          ...(b.bodyHtml !== undefined ? { bodyHtml: b.bodyHtml } : {}),
+          ...(b.bodyText !== undefined ? { bodyText: b.bodyText } : {}),
+          ...(b.exampleProps !== undefined
+            ? { exampleProps: b.exampleProps }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        state.studioTemplates.set(key, updated);
+        return { template: updated } as T;
+      }
+    }
+    if (method === "DELETE") {
+      state.studioTemplates.delete(key);
+      return { deleted: true, revertedToCode: isCode, key } as T;
+    }
   }
   const tplReportMatch = clean.match(
     /^\/v1\/admin\/reporting\/templates\/([^/]+)$/,
@@ -2410,6 +2700,90 @@ export async function handleDemoRequest<T>(
     state.contacts = state.contacts.filter((c) => c.id !== duplicate.id);
     state.preferences.delete(duplicate.id);
     return { contact: primary, merged: true } as T;
+  }
+
+  // Studio Dynamic Segments
+  if (clean === "/v1/admin/segments" && method === "GET") {
+    return {
+      segments: state.segments.filter((s) => s.archivedAt === null),
+    } as T;
+  }
+  if (clean === "/v1/admin/segments" && method === "POST") {
+    const b = (body ?? {}) as {
+      id: string;
+      name: string;
+      description?: string | null;
+      enabled?: boolean;
+      targeting: FlagTargeting | FlagTargetingCondition[];
+    };
+    const nowIso = new Date().toISOString();
+    const segment: StudioSegment = {
+      id: b.id,
+      name: b.name,
+      description: b.description ?? null,
+      enabled: b.enabled ?? true,
+      targeting: b.targeting ?? [],
+      archivedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const idx = state.segments.findIndex((s) => s.id === b.id);
+    if (idx >= 0) {
+      state.segments[idx] = segment;
+    } else {
+      state.segments.unshift(segment);
+    }
+    return { segment } as T;
+  }
+  const segmentMembersMatch = clean.match(
+    /^\/v1\/admin\/segments\/([^/]+)\/members$/,
+  );
+  if (segmentMembersMatch) {
+    const id = decodeURIComponent(segmentMembersMatch[1] ?? "");
+    const seg = state.segments.find((s) => s.id === id && !s.archivedAt);
+    const limit = Number(query?.limit ?? 50);
+    const offset = Number(query?.offset ?? 0);
+    const matched = seg
+      ? state.contacts.filter((c) => matchesDemoTargeting(c, seg.targeting))
+      : [];
+    const res: SegmentMembersResponse = {
+      segmentId: id,
+      members: matched.slice(offset, offset + limit).map((c) => ({
+        contactId: c.id,
+        externalId: c.externalId ?? null,
+        anonymousId: null,
+        email: c.email ?? null,
+        properties: c.properties,
+        updatedAt: c.lastSeenAt ?? c.firstSeenAt,
+      })),
+      total: matched.length,
+      sampled: state.contacts.length,
+      estimatedTotal: matched.length,
+      limit,
+      offset,
+    };
+    return res as T;
+  }
+  const segmentMatch = clean.match(/^\/v1\/admin\/segments\/([^/]+)$/);
+  if (segmentMatch) {
+    const id = decodeURIComponent(segmentMatch[1] ?? "");
+    const seg = state.segments.find((s) => s.id === id && !s.archivedAt);
+    if (method === "GET") {
+      return { segment: seg } as T;
+    }
+    if (method === "PATCH" && seg) {
+      const b = (body ?? {}) as Partial<StudioSegment>;
+      if (b.name !== undefined) seg.name = b.name;
+      if (b.description !== undefined) seg.description = b.description;
+      if (b.enabled !== undefined) seg.enabled = b.enabled;
+      if (b.targeting !== undefined) seg.targeting = b.targeting;
+      seg.updatedAt = new Date().toISOString();
+      return { segment: seg } as T;
+    }
+    if (method === "DELETE" && seg) {
+      seg.archivedAt = new Date().toISOString();
+      return { deleted: true, id } as T;
+    }
   }
 
   // Contacts
