@@ -1,5 +1,26 @@
 # @hogsend/react
 
+## 0.70.0
+
+### Minor Changes
+
+- 0927b25: Add lock-free warm contact resolution (cutting warm ingest from 10 to ≤7 statements with zero advisory locks), run independent post-store ingest hooks concurrently via `Promise.allSettled`, and implement `ResolvePolicy.allowMerge: "never-identified-pair"` (#629) to prevent shared-browser contact merges on token-proven browser identify/event routes.
+- f8fa5bc: Add the Deliverability panel (`GET /v1/admin/metrics/deliverability`, Studio `/deliverability`, and `surfaceDeliverabilityAlerts` in `check-alerts`) tracking Gmail/Yahoo bulk-sender bounce & complaint thresholds, plus CSV/JSON contact import in Studio (`Contacts → Import CSV`) and responsive mobile card layouts on `/webhooks` and `/alerts`.
+- 20691d2: Add first-class Multi-App Streams (`streams` table, migration `0076`), hot-path-safe stream attribution on event ingest (explicit slug, stream-bound key, or universal Origin routing), `/v1/admin/streams` CRUD + portfolio pulse overview, and the Studio Global Stream Switcher & Portfolio Command Center (`/streams`) with stream badges across Events and Contact timelines plus a responsive mobile Studio sidebar drawer.
+- aa916e5: Add first-party cookie storage (`createCookieStorage` / `cookieDomain`), opt-in cross-domain link decoration (`crossDomain` / `?hs_aid=` with identified-session protection), `stream` event tagging, and `data-stream`/`data-cookie-domain`/`data-cross-domain`/`data-api-url` drop-in snippet attributes in `@hogsend/js`.
+- c7222e6: Add interactive Contacts & Groups CRUD/merge/membership workbench (with new `/v1/admin/groups` write routes) and interactive Ops views in Hogsend Studio: Outbound Webhooks CRUD/test/secret rotation, Alert Rules CRUD & history, Suppressions add/CSV import, and API key rotation with grace period.
+- 6fab572: Add DB-backed editable email templates with code-template override/revert, DB-backed dynamic segments with visual `ConditionBuilder` & member preview (migration `0077_true_jubilee`), `POST /v1/admin/campaigns` + Studio Campaign Composer, and the Structured Journey Blueprint Builder with live `JourneyFlow` preview and graph validation.
+
+### Patch Changes
+
+- Updated dependencies [0927b25]
+- Updated dependencies [f8fa5bc]
+- Updated dependencies [20691d2]
+- Updated dependencies [aa916e5]
+- Updated dependencies [c7222e6]
+- Updated dependencies [6fab572]
+  - @hogsend/js@0.70.0
+
 ## 0.69.0
 
 ### Minor Changes

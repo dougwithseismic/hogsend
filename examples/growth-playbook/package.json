@@ -9,12 +9,12 @@
     "simulate:md": "hogsend simulate --all-scenarios scenarios --no-templates --format markdown"
   },
   "dependencies": {
-    "@hogsend/core": "^0.69.0",
-    "@hogsend/engine": "^0.69.0"
+    "@hogsend/core": "^0.70.0",
+    "@hogsend/engine": "^0.70.0"
   },
   "devDependencies": {
-    "@hogsend/cli": "^0.69.0",
-    "@hogsend/testing": "^0.69.0",
+    "@hogsend/cli": "^0.70.0",
+    "@hogsend/testing": "^0.70.0",
     "tsx": "^4.22.3",
     "typescript": "^5.9.2"
   },

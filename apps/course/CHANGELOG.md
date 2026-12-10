@@ -1,5 +1,19 @@
 # @hogsend/course
 
+## 0.0.31
+
+### Patch Changes
+
+- Updated dependencies [0927b25]
+- Updated dependencies [f8fa5bc]
+- Updated dependencies [20691d2]
+- Updated dependencies [aa916e5]
+- Updated dependencies [c7222e6]
+- Updated dependencies [6fab572]
+  - @hogsend/js@0.70.0
+  - @hogsend/react@0.70.0
+  - @hogsend/video@0.70.0
+
 ## 0.0.30
 
 ### Patch Changes
