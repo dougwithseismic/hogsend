@@ -44,10 +44,8 @@ const sentPayloads: Array<{
 const captureProvider: EmailProvider = {
   meta: { id: "capture-test", name: "Capture Test" },
   capabilities: {
-    batch: false,
     scheduledSend: false,
     attachments: false,
-    idempotencyKey: false,
   },
   async send(opts) {
     sentPayloads.push({
@@ -59,10 +57,13 @@ const captureProvider: EmailProvider = {
     return { id: `msg_${Date.now()}_${sentPayloads.length}` };
   },
   async sendBatch() {
-    return { ids: [] };
+    return { results: [] };
   },
   async verifyWebhook() {
     return { ok: false, reason: "unused" } as never;
+  },
+  parseWebhook() {
+    throw new Error("unused");
   },
 };
 
